@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 
 #include "fpga_bridge.h"
+#include "mcu_tools.h"
 #include "sump.h"
 
 static const char *TAG = "shrike_la";
@@ -23,18 +24,19 @@ typedef enum {
 static active_port_t s_active_port = PORT_USB;
 static uint8_t s_raw_ram[FPGA_RAM_SIZE];
 
-// Signal generator presets on GPIO0 (25 MHz / (2*(div+1)))
+// Signal generator presets on GPIO0 (25 MHz / (2*(div+1)) or PRBS7)
 typedef struct {
     const char *label;
     bool        en;
+    bool        prbs;
     uint16_t    div;
 } gen_preset_t;
 
 static const gen_preset_t s_gen_presets[] = {
-    { "OFF",     false, 0    },
-    { "10 kHz",  true,  1249 },
-    { "100 kHz", true,  124  },
-    { "1 MHz",   true,  12   },
+    { "OFF",      false, false, 0   },
+    { "12.5 kHz", true,  false, 999 },
+    { "100 kHz",  true,  false, 124 },
+    { "1 MHz",    true,  false, 12  },
 };
 static size_t s_gen_idx = 0;
 
@@ -58,20 +60,33 @@ static void transport_puts(const char *str) {
 
 static void handle_aux_cmd(uint8_t cmd, void *ctx) {
     (void)ctx;
-    char out[128];
+    char out[192];
+    const gen_preset_t *gp = &s_gen_presets[s_gen_idx];
 
     switch (cmd) {
         case 'F': {
             uint32_t hz = 0;
-            fpga_read_freq_hz(&hz);
+            fpga_read_freq_hz(&hz, gp->en, gp->prbs);
             snprintf(out, sizeof(out), "FREQ=%lu Hz\r\n", (unsigned long)hz);
             transport_puts(out);
             break;
         }
         case 'G': {
             s_gen_idx = (s_gen_idx + 1) % (sizeof(s_gen_presets) / sizeof(s_gen_presets[0]));
-            fpga_set_generator(s_gen_presets[s_gen_idx].en, s_gen_presets[s_gen_idx].div);
-            snprintf(out, sizeof(out), "GEN=%s (GPIO0)\r\n", s_gen_presets[s_gen_idx].label);
+            gp = &s_gen_presets[s_gen_idx];
+            fpga_set_generator(gp->en, gp->prbs, gp->div);
+            snprintf(out, sizeof(out), "GEN=%s (GPIO0)\r\n", gp->label);
+            transport_puts(out);
+            break;
+        }
+        case 'I': {
+            mcu_qwiic_i2c_scan(out, sizeof(out));
+            transport_puts(out);
+            break;
+        }
+        case 'V': {
+            int mv = mcu_adc_read_mv();
+            snprintf(out, sizeof(out), "ADC(GPIO1)=%d mV\r\n", mv);
             transport_puts(out);
             break;
         }
@@ -79,15 +94,15 @@ static void handle_aux_cmd(uint8_t cmd, void *ctx) {
             uint8_t st = 0;
             uint32_t hz = 0;
             fpga_read_status(&st);
-            fpga_read_freq_hz(&hz);
+            fpga_read_freq_hz(&hz, gp->en, gp->prbs);
             snprintf(out, sizeof(out),
-                     "Shrike-Fi LA v2.0 | FPGA=0x%02X | CLK=25MHz | RAM=128B+RLE | GEN=%s | CH0=%lu Hz\r\n",
-                     st, s_gen_presets[s_gen_idx].label, (unsigned long)hz);
+                     "Shrike-Fi LA v2.1 | FPGA=0x%02X | CLK=25MHz | RAM=256B+RLE | GEN=%s | CH0=%lu Hz\r\n",
+                     st, gp->label, (unsigned long)hz);
             transport_puts(out);
             break;
         }
         case '?':
-            transport_puts("Shrike-Fi LA v2.0 CLI: S=Status, F=CH0 Freq(Hz), G=Cycle GPIO0 SigGen (OFF/1k/100k/1M)\r\n");
+            transport_puts("Shrike-Fi LA v2.1 CLI: S=Status, F=CH0 Freq, G=Cycle GPIO0 SigGen (OFF/10k/100k/1M/PRBS7), I=Qwiic I2C Scan, V=ADC1 GPIO1(mV)\r\n");
             break;
         default:
             break;
@@ -98,16 +113,17 @@ static bool hardware_capture(const sump_config_t *cfg, uint8_t *chronological_ou
     (void)ctx;
     gpio_set_level(SHRIKE_PIN_MCU_LED, 1);
 
-    bool gen_en = s_gen_presets[s_gen_idx].en;
+    const gen_preset_t *gp = &s_gen_presets[s_gen_idx];
     esp_err_t err = fpga_configure(cfg->divider, cfg->trig_mask, cfg->trig_val,
                                    cfg->trig_rise, cfg->trig_fall,
-                                   cfg->delay_count, cfg->test_mode, cfg->rle_mode, gen_en);
+                                   cfg->delay_count, cfg->test_mode, cfg->rle_mode,
+                                   gp->en, gp->prbs);
     if (err != ESP_OK) {
         gpio_set_level(SHRIKE_PIN_MCU_LED, 0);
         return false;
     }
 
-    err = fpga_arm(cfg->test_mode, cfg->rle_mode, gen_en);
+    err = fpga_arm(cfg->test_mode, cfg->rle_mode, gp->en, gp->prbs);
     if (err != ESP_OK) {
         gpio_set_level(SHRIKE_PIN_MCU_LED, 0);
         return false;
@@ -124,7 +140,7 @@ static bool hardware_capture(const sump_config_t *cfg, uint8_t *chronological_ou
                       ? usb_serial_jtag_read_bytes(&peek, 1, 0)
                       : uart_read_bytes(UART_NUM_0, &peek, 1, 0);
         if (got > 0 && peek == 0x00) {
-            fpga_soft_reset(gen_en);
+            fpga_soft_reset(gp->en, gp->prbs);
             gpio_set_level(SHRIKE_PIN_MCU_LED, 0);
             return false;
         }
@@ -132,7 +148,8 @@ static bool hardware_capture(const sump_config_t *cfg, uint8_t *chronological_ou
     }
 
     uint16_t wr_ptr = 0;
-    if (fpga_read_wrptr(&wr_ptr) != ESP_OK) {
+    bool wrapped = false;
+    if (fpga_read_wrptr(&wr_ptr, &wrapped) != ESP_OK) {
         gpio_set_level(SHRIKE_PIN_MCU_LED, 0);
         return false;
     }
@@ -144,9 +161,9 @@ static bool hardware_capture(const sump_config_t *cfg, uint8_t *chronological_ou
 
     uint16_t count = cfg->read_count;
     if (count > FPGA_RAM_SIZE) count = FPGA_RAM_SIZE;
-    uint8_t start = (uint8_t)((wr_ptr + FPGA_RAM_SIZE - count) & 0x7FU);
+    uint16_t start = (uint16_t)((wr_ptr + FPGA_RAM_SIZE - count) & 0x00FFU);
     for (uint16_t i = 0; i < count; i++) {
-        chronological_out[i] = s_raw_ram[(uint8_t)((start + i) & 0x7FU)];
+        chronological_out[i] = s_raw_ram[(start + i) & 0x00FFU];
     }
 
     gpio_set_level(SHRIKE_PIN_MCU_LED, 0);
@@ -159,7 +176,7 @@ void app_main(void) {
         ESP_LOGE(TAG, "FPGA init failed (%d)", err);
     }
 
-    ESP_LOGI(TAG, "Shrike-Fi Logic Analyzer v2.0 ready (SUMP + Swiss-Army CLI on USB & UART0 115200)");
+    ESP_LOGI(TAG, "Shrike-Fi Logic Analyzer v2.1 ready (SUMP + Swiss-Army CLI on USB & UART0 115200)");
     vTaskDelay(pdMS_TO_TICKS(50));
     esp_log_level_set("*", ESP_LOG_NONE);
 

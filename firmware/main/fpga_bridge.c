@@ -29,7 +29,7 @@ static void fpga_hw_reset(void) {
 
 static esp_err_t fpga_stream_bitstream(void) {
     const size_t total = (size_t)(bitstream_spi_bin_end - bitstream_spi_bin_start);
-    ESP_LOGI(TAG, "Loading SLG47910 v2.0 bitstream (%u bytes)...", (unsigned)total);
+    ESP_LOGI(TAG, "Loading SLG47910 v2.1 bitstream (%u bytes)...", (unsigned)total);
 
     fpga_hw_reset();
     vTaskDelay(pdMS_TO_TICKS(500));
@@ -108,20 +108,20 @@ esp_err_t fpga_init_and_load(void) {
     err = fpga_read_status(&st);
     if (err == ESP_OK && (st & 0xF0) == FPGA_STATUS_MAGIC) {
         ESP_LOGI(TAG, "FPGA responding! status=0x%02X", st);
-        // Boot-time hardware self-test
-        fpga_configure(4, 0x00, 0x00, 0x00, 0x00, 16, true, false, false);
-        fpga_arm(true, false, false);
+        fpga_configure(4, 0x00, 0x00, 0x00, 0x00, 16, true, false, false, false);
+        fpga_arm(true, false, false, false);
         vTaskDelay(pdMS_TO_TICKS(5));
         uint8_t st2 = 0;
         uint16_t wrp = 0;
+        bool wrap = false;
         uint8_t sample[8] = {0};
         fpga_read_status(&st2);
-        fpga_read_wrptr(&wrp);
+        fpga_read_wrptr(&wrp, &wrap);
         fpga_read_ram(0, sample, sizeof(sample));
         ESP_LOGI(TAG, "FPGA self-test: st=0x%02X wr_ptr=%u ram[0..7]=%02X %02X %02X %02X %02X %02X %02X %02X",
                  st2, wrp, sample[0], sample[1], sample[2], sample[3],
                  sample[4], sample[5], sample[6], sample[7]);
-        fpga_soft_reset(false);
+        fpga_soft_reset(false, false);
     } else {
         ESP_LOGW(TAG, "Unexpected FPGA status=0x%02X (err=%d)", st, err);
     }
@@ -142,29 +142,32 @@ static esp_err_t fpga_xfer(const uint8_t *tx, uint8_t *rx, size_t len) {
     return err;
 }
 
-static uint8_t make_ctrl(bool arm, bool rst, bool test_mode, bool rle_mode, bool gen_en) {
+static uint8_t make_ctrl(bool arm, bool rst, bool test_mode, bool rle_mode, bool gen_en, bool gen_prbs) {
     return (uint8_t)((arm ? 0x01 : 0) |
                      (rst ? 0x02 : 0) |
                      (test_mode ? 0x04 : 0) |
                      (rle_mode ? 0x08 : 0) |
-                     (gen_en ? 0x10 : 0));
+                     (gen_en ? 0x10 : 0) |
+                     (gen_prbs ? 0x20 : 0));
 }
 
-esp_err_t fpga_soft_reset(bool gen_en) {
-    uint8_t tx[2] = { 0x01, make_ctrl(false, true, false, false, gen_en) };
+esp_err_t fpga_soft_reset(bool gen_en, bool gen_prbs) {
+    uint8_t tx[2] = { 0x01, make_ctrl(false, true, false, false, gen_en, gen_prbs) };
     return fpga_xfer(tx, NULL, sizeof(tx));
 }
 
 esp_err_t fpga_configure(uint16_t divider, uint8_t trig_mask, uint8_t trig_val,
                          uint8_t trig_rise, uint8_t trig_fall,
-                         uint8_t post_cnt, bool test_mode, bool rle_mode, bool gen_en) {
+                         uint16_t post_cnt, bool test_mode, bool rle_mode,
+                         bool gen_en, bool gen_prbs) {
     if (post_cnt == 0) post_cnt = 1;
+    if (post_cnt > FPGA_RAM_SIZE) post_cnt = FPGA_RAM_SIZE;
 
-    uint8_t tx_rst[2]  = { 0x01, make_ctrl(false, true, test_mode, rle_mode, gen_en) };
+    uint8_t tx_rst[2]  = { 0x01, make_ctrl(false, true, test_mode, rle_mode, gen_en, gen_prbs) };
     uint8_t tx_div[4]  = { 0x02, 0x00, (uint8_t)(divider >> 8), (uint8_t)(divider & 0xFF) };
     uint8_t tx_mask[2] = { 0x03, trig_mask };
     uint8_t tx_val[2]  = { 0x04, trig_val };
-    uint8_t tx_post[3] = { 0x05, 0x00, post_cnt };
+    uint8_t tx_post[3] = { 0x05, (uint8_t)((post_cnt >> 8) & 0x03), (uint8_t)(post_cnt & 0xFF) };
     uint8_t tx_edge[3] = { 0x06, trig_rise, trig_fall };
 
     esp_err_t err;
@@ -177,16 +180,16 @@ esp_err_t fpga_configure(uint16_t divider, uint8_t trig_mask, uint8_t trig_val,
     return ESP_OK;
 }
 
-esp_err_t fpga_arm(bool test_mode, bool rle_mode, bool gen_en) {
-    uint8_t tx[2] = { 0x01, make_ctrl(true, false, test_mode, rle_mode, gen_en) };
+esp_err_t fpga_arm(bool test_mode, bool rle_mode, bool gen_en, bool gen_prbs) {
+    uint8_t tx[2] = { 0x01, make_ctrl(true, false, test_mode, rle_mode, gen_en, gen_prbs) };
     return fpga_xfer(tx, NULL, sizeof(tx));
 }
 
-esp_err_t fpga_set_generator(bool enable, uint16_t div) {
-    uint8_t tx_div[3] = { 0x07, (uint8_t)(div >> 8), (uint8_t)(div & 0xFF) };
+esp_err_t fpga_set_generator(bool enable, bool prbs, uint16_t div) {
+    uint8_t tx_div[3] = { 0x07, (uint8_t)((div >> 8) & 0x0F), (uint8_t)(div & 0xFF) };
     esp_err_t err = fpga_xfer(tx_div, NULL, sizeof(tx_div));
     if (err != ESP_OK) return err;
-    uint8_t tx_ctrl[2] = { 0x01, make_ctrl(false, false, false, false, enable) };
+    uint8_t tx_ctrl[2] = { 0x01, make_ctrl(false, false, false, false, enable, prbs) };
     return fpga_xfer(tx_ctrl, NULL, sizeof(tx_ctrl));
 }
 
@@ -198,23 +201,25 @@ esp_err_t fpga_read_status(uint8_t *status_out) {
     return err;
 }
 
-esp_err_t fpga_read_wrptr(uint16_t *wrptr_out) {
+esp_err_t fpga_read_wrptr(uint16_t *wrptr_out, bool *wrapped_out) {
     uint8_t tx[3] = { 0x11, 0x00, 0x00 };
     uint8_t rx[3] = { 0, 0, 0 };
     esp_err_t err = fpga_xfer(tx, rx, sizeof(tx));
-    if (err == ESP_OK && wrptr_out) {
-        *wrptr_out = (uint16_t)((rx[1] << 8) | rx[2]);
+    if (err == ESP_OK) {
+        if (wrapped_out) *wrapped_out = ((rx[1] & 0x80) != 0);
+        if (wrptr_out)   *wrptr_out   = (uint16_t)(((rx[1] & 0x01) << 8) | rx[2]);
     }
     return err;
 }
 
-esp_err_t fpga_read_freq_hz(uint32_t *freq_hz_out) {
-    // Estimate CH0 frequency from a 256-sample capture at 1 MHz (div=24 -> 256 us window)
+esp_err_t fpga_read_freq_hz(uint32_t *freq_hz_out, bool gen_en, bool gen_prbs) {
+    // Estimate CH0 frequency from a 512-sample capture at 1 MHz (div=24 -> 511 us window)
+    // Preserves gen_en and gen_prbs so GPIO0 output stays active!
     if (!freq_hz_out) return ESP_ERR_INVALID_ARG;
     uint8_t buf[FPGA_RAM_SIZE];
-    fpga_configure(24, 0x00, 0x00, 0x00, 0x00, 127, false, false, false);
-    fpga_arm(false, false, false);
-    vTaskDelay(pdMS_TO_TICKS(2));
+    fpga_configure(24, 0x00, 0x00, 0x00, 0x00, FPGA_RAM_SIZE, false, false, gen_en, gen_prbs);
+    fpga_arm(false, false, gen_en, gen_prbs);
+    vTaskDelay(pdMS_TO_TICKS(3));
     uint8_t st = 0;
     fpga_read_status(&st);
     if (!(st & FPGA_STATUS_DONE)) {
@@ -226,12 +231,11 @@ esp_err_t fpga_read_freq_hz(uint32_t *freq_hz_out) {
     for (size_t i = 1; i < sizeof(buf); i++) {
         if ((buf[i] & 1) && !(buf[i - 1] & 1)) edges++;
     }
-    // 127 intervals at 1 MHz = 127 us -> Hz = edges * 1,000,000 / 127
-    *freq_hz_out = (edges * 1000000U) / 127U;
+    *freq_hz_out = (edges * 1000000U) / (FPGA_RAM_SIZE - 1);
     return ESP_OK;
 }
 
-esp_err_t fpga_read_ram(uint8_t start_addr, uint8_t *dst, size_t len) {
+esp_err_t fpga_read_ram(uint16_t start_addr, uint8_t *dst, size_t len) {
     if (len == 0 || len > FPGA_RAM_SIZE) return ESP_ERR_INVALID_ARG;
 
     static uint8_t s_tx[4 + FPGA_RAM_SIZE];
@@ -239,8 +243,8 @@ esp_err_t fpga_read_ram(uint8_t start_addr, uint8_t *dst, size_t len) {
 
     memset(s_tx, 0, 4 + len);
     s_tx[0] = 0x20;
-    s_tx[1] = 0x00;
-    s_tx[2] = start_addr;
+    s_tx[1] = (uint8_t)((start_addr >> 8) & 0x01);
+    s_tx[2] = (uint8_t)(start_addr & 0xFF);
     s_tx[3] = 0x00; // dummy byte
 
     esp_err_t err = fpga_xfer(s_tx, s_rx, 4 + len);

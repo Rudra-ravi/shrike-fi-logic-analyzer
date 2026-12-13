@@ -10,10 +10,10 @@ Built with **zero proprietary vendor IDEs** — pure Verilog synthesized and pac
 
 - **25 MHz Deterministic Hardware Sampling**: Driven by the SLG47910V's internal `SLG_PLL` (`FBDIV=30, REFDIV=2, POSTDIV1=6, POSTDIV2=5`), zero-jitter 2-FF synchronized 8-channel capture.
 - **Native SUMP (`ols`) v2 Protocol**: Plug-and-play with **PulseView** and **sigrok-cli** over either USB-C port (Native USB-Serial/JTAG `/dev/ttyACM*` or CH9102X UART0 `/dev/ttyUSB*`).
-- **Real-Time Hardware RLE Compression**: 7-channel native SUMP Run-Length Encoding in FPGA fabric (compresses up to 127 idle cycles per byte → **up to 8,000+ cycles** of SPI/I2C/UART burst capture).
-- **Level + Rising-Edge Hardware Trigger Engine**: Full-speed 25 MHz combinational/pipelined trigger matching with pre-trigger circular ring buffering.
-- **Built-In Signal Generator (`GPIO0`)**: Programmable hardware square-wave generator (`OFF` / `10 kHz` / `100 kHz` / `1 MHz`) for instant loopback testing or DUT stimulation.
-- **CH0 Frequency Estimator & Swiss-Army CLI**: Coexists seamlessly with binary SUMP — send `S` (status), `F` (CH0 frequency in Hz), `G` (cycle signal generator), or `?` (help) from any serial terminal.
+- **Real-Time Hardware RLE Compression**: 7-channel lossless native SUMP Run-Length Encoding in FPGA fabric (256×8 single-port `RAM128X1S` = up to **16,000+ cycles** of SPI/I2C/UART burst capture).
+- **Level + Rising/Falling-Edge Hardware Trigger Engine**: Full-speed 25 MHz trigger matching (`mask/val`, `trig_rise`, `trig_fall`) with pre-trigger circular ring buffering.
+- **Built-In Signal Generator (`GPIO0`)**: Programmable hardware square-wave generator (`OFF` / `12.5 kHz` / `100 kHz` / `1 MHz`) for instant loopback testing or DUT stimulation.
+- **Zero-LUT ESP32-S3 Swiss-Army Lab Tools**: Coexists seamlessly with binary SUMP — send `S` (status), `F` (CH0 frequency in Hz), `G` (cycle signal generator), `I` (Qwiic `GPIO6/7` I2C bus scanner + 9-clock unstick), `V` (`GPIO1` ADC1 DC voltmeter in mV), or `?` (help) from any serial terminal.
 - **Auto-Configured FPGA on Boot**: The 46,408-byte `bitstream_spi.bin` is embedded inside the ESP32-S3 firmware (`EMBED_FILES`) and streamed automatically over SPI2 on power-up with a hardware self-test.
 
 ---
@@ -130,9 +130,11 @@ sigrok-cli -d ols:conn=/dev/ttyACM0 --config samplerate=25M:rle=on --samples 128
 
 ### Swiss-Army-Knife Serial CLI
 Open any serial terminal (`115200 8N1`, no line ending needed) and press:
-- `S` — Print status (`Shrike-Fi LA v2.0 | FPGA=0xA4 | CLK=25MHz | RAM=128B+RLE | GEN=OFF | CH0=... Hz`)
-- `G` — Cycle hardware signal generator on `GPIO0` (`OFF` → `10 kHz` → `100 kHz` → `1 MHz`)
-- `F` — Measure frequency on `CH0` (`GPIO8`)
+- `S` — Print status (`Shrike-Fi LA v2.1 | FPGA=0xA4 | CLK=25MHz | RAM=256B+RLE | GEN=OFF | CH0=... Hz`)
+- `G` — Cycle hardware signal generator on `GPIO0` (`OFF` → `12.5 kHz` → `100 kHz` → `1 MHz`)
+- `F` — Measure frequency on `CH0` (`GPIO8`) while preserving `GPIO0` generator output
+- `I` — 9-clock I2C bus-unstick + scan `0x08..0x77` on Qwiic (`GPIO6=SCL, GPIO7=SDA`)
+- `V` — Read DC voltage in mV on header `GPIO1` (`ADC1_CH0`)
 - `?` — Print quick command help
 
 ---

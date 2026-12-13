@@ -4,13 +4,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SUMP_MAX_SAMPLES     128
+#define SUMP_MAX_SAMPLES     256
 #define SUMP_MAX_SAMPLE_RATE 25000000U  // 25 MHz SLG_PLL clock
 
 typedef struct {
     uint16_t divider;       // FPGA clock divider: fs = 25 MHz / (divider + 1)
     uint16_t read_count;    // Total bytes requested (4..256)
-    uint8_t  delay_count;   // Post-trigger bytes (1..255)
+    uint16_t delay_count;   // Post-trigger bytes (1..512)
     uint8_t  trig_mask;     // Stage 0 level trigger mask
     uint8_t  trig_val;      // Stage 0 level trigger value
     uint8_t  trig_rise;     // Rising-edge trigger mask

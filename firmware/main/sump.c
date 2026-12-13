@@ -48,9 +48,9 @@ static void sump_send_metadata(sump_ctx_t *s) {
         // 0x01: Device name
         0x01, 'S','h','r','i','k','e','-','F','i',' ','L','o','g','i','c',' ','A','n','a','l','y','z','e','r', 0x00,
         // 0x02: FPGA firmware version
-        0x02, '2','.','0', 0x00,
-        // 0x21: Sample memory (128 bytes = 0x00000080, 32-bit BE)
-        0x21, 0x00, 0x00, 0x00, 0x80,
+        0x02, '2','.','1', 0x00,
+        // 0x21: Sample memory (256 bytes = 0x00000100, 32-bit BE)
+        0x21, 0x00, 0x00, 0x01, 0x00,
         // 0x23: Max sample rate (25,000,000 Hz = 0x017D7840, 32-bit BE)
         0x23, 0x01, 0x7D, 0x78, 0x40,
         // 0x40: Usable probes (8)
@@ -103,7 +103,7 @@ static void sump_handle_long_cmd(sump_ctx_t *s) {
             if (dc > SUMP_MAX_SAMPLES) dc = SUMP_MAX_SAMPLES;
             if (dc < 1) dc = 1;
             s->cfg.read_count  = (uint16_t)rc;
-            s->cfg.delay_count = (uint8_t)dc;
+            s->cfg.delay_count = (uint16_t)dc;
             break;
         }
         case SUMP_CMD_SET_FLAGS: {
@@ -162,10 +162,12 @@ void sump_feed_byte(sump_ctx_t *s, uint8_t b) {
                 s->cfg.test_mode = prev;
                 break;
             }
-            // Non-SUMP Swiss-Army-Knife ASCII commands ('F', 'G', 'S', '?')
+            // Non-SUMP Swiss-Army-Knife ASCII commands ('F', 'G', 'I', 'S', 'V', '?')
             case 'F':
             case 'G':
+            case 'I':
             case 'S':
+            case 'V':
             case '?':
                 if (s->aux_fn) s->aux_fn(b, s->user_ctx);
                 break;
