@@ -42,19 +42,20 @@ Built with **zero proprietary vendor IDEs** — pure Verilog synthesized and pac
 
 ```mermaid
 flowchart LR
-    P["Probes (3.3 V Max)\nPMOD J6 or Side J5"] --> FPGA
-    GEN["Signal Gen Output\n(GPIO0 / GPIO15)"] <-- FPGA
+    P["Probes (3.3 V Max) - PMOD J6 or Side J5"] --> SYNC
     subgraph FPGA["Renesas ForgeFPGA SLG47910V (20.000 MHz Crystal SLG_PLL)"]
-        SYNC["2-FF Sync\n(-pullup 1x)"] --> DIV["Clock Divider\n(20 MHz / (div+1))"]
-        DIV --> TRIG["Level + Edge\nTrigger Engine"]
-        TRIG --> RLE["Raw / RLE\nEncoder"]
-        RLE --> RAM["256x8 LUTRAM\nRing Buffer"]
-        RAM --> SPIS["SPI Slave\n(Mode 0)"]
+        SYNC["2-FF Sync (-pullup 1x)"] --> DIV["Clock Divider (20 MHz / div)"]
+        DIV --> TRIG["Level + Edge Trigger"]
+        TRIG --> RLE["Raw / RLE Encoder"]
+        RLE --> RAM["256x8 LUTRAM Ring Buffer"]
+        RAM --> SPIS["SPI Slave (Mode 0)"]
+        SIGGEN["Signal Gen (10k / 100k / 1M)"]
     end
-    SPIS <-->|"SPI2 @ 3.33 MHz + EN/PWR"| MCU
+    SIGGEN --> GEN["Signal Gen Out (GPIO0 / GPIO15)"]
+    SPIS <-->|"SPI2 @ 3.33 MHz"| SUMP
     subgraph MCU["ESP32-S3FN8 (ESP-IDF)"]
-        LOAD["Boot Bitstream\nLoader (46 KB)"]
-        SUMP["SUMP (ols) v2 +\nSwiss-Army CLI"]
+        LOAD["Boot Bitstream Loader (46 KB)"] -.->|"SPI2 Config"| FPGA
+        SUMP["SUMP (ols) v2 + Swiss-Army CLI"]
     end
     SUMP <-->|"USB-C (Native USB 580 cap/s or CH9102X)"| PC["PulseView / sigrok-cli / shrike_cli.py"]
 ```
