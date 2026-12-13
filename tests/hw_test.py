@@ -23,7 +23,7 @@ def main():
         chunk = ser.read(ser.in_waiting or 1)
         if chunk:
             boot_buf += chunk
-            if b"v2.1 ready" in boot_buf:
+            if b"v2.2 ready" in boot_buf:
                 time.sleep(0.15)
                 boot_buf += ser.read(ser.in_waiting)
                 break
@@ -54,7 +54,7 @@ def main():
             break
     print(f"[2] SUMP Metadata ({len(meta)} bytes): {meta!r}")
     assert b"Shrike-Fi Logic Analyzer" in meta
-    assert b"2.1" in meta
+    assert b"2.2" in meta
 
     # 3. Full 256-byte FPGA Self-Test Capture @ 25 MHz (RAM128X1S!)
     ser.write(b"\x80\x00\x00\x00\x00")
@@ -76,7 +76,7 @@ def main():
     ser.write(b"S")
     line_s = ser.readline().decode(errors="replace").strip()
     print(f"[4] CLI 'S': {line_s}")
-    assert "Shrike-Fi LA v2.1" in line_s and "RAM=256B+RLE" in line_s
+    assert "Shrike-Fi LA v2.2" in line_s and "RAM=256B+RLE" in line_s
 
     # Cycle generator to 10 kHz, verify F preserves it, cycle to PRBS7, then OFF
     ser.write(b"G")

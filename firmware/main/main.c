@@ -92,17 +92,15 @@ static void handle_aux_cmd(uint8_t cmd, void *ctx) {
         }
         case 'S': {
             uint8_t st = 0;
-            uint32_t hz = 0;
             fpga_read_status(&st);
-            fpga_read_freq_hz(&hz, gp->en, gp->prbs);
             snprintf(out, sizeof(out),
-                     "Shrike-Fi LA v2.1 | FPGA=0x%02X | CLK=25MHz | RAM=256B+RLE | GEN=%s | CH0=%lu Hz\r\n",
-                     st, gp->label, (unsigned long)hz);
+                     "Shrike-Fi LA v2.2 | FPGA=0x%02X | CLK=25MHz | RAM=256B+RLE | GEN=%s\r\n",
+                     st, gp->label);
             transport_puts(out);
             break;
         }
         case '?':
-            transport_puts("Shrike-Fi LA v2.1 CLI: S=Status, F=CH0 Freq, G=Cycle GPIO0 SigGen (OFF/10k/100k/1M/PRBS7), I=Qwiic I2C Scan, V=ADC1 GPIO1(mV)\r\n");
+            transport_puts("Shrike-Fi LA v2.2 Thin Bridge: SUMP(ols) + S=Status G=SigGen I=QwiicI2C V=ADC1 F=Freq\r\n");
             break;
         default:
             break;
@@ -176,7 +174,7 @@ void app_main(void) {
         ESP_LOGE(TAG, "FPGA init failed (%d)", err);
     }
 
-    ESP_LOGI(TAG, "Shrike-Fi Logic Analyzer v2.1 ready (SUMP + Swiss-Army CLI on USB & UART0 115200)");
+    ESP_LOGI(TAG, "Shrike-Fi Logic Analyzer v2.2 ready (thin SUMP bridge on USB & UART0 115200)");
     vTaskDelay(pdMS_TO_TICKS(50));
     esp_log_level_set("*", ESP_LOG_NONE);
 

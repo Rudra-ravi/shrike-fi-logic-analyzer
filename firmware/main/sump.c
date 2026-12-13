@@ -48,7 +48,7 @@ static void sump_send_metadata(sump_ctx_t *s) {
         // 0x01: Device name
         0x01, 'S','h','r','i','k','e','-','F','i',' ','L','o','g','i','c',' ','A','n','a','l','y','z','e','r', 0x00,
         // 0x02: FPGA firmware version
-        0x02, '2','.','1', 0x00,
+        0x02, '2','.','2', 0x00,
         // 0x21: Sample memory (256 bytes = 0x00000100, 32-bit BE)
         0x21, 0x00, 0x00, 0x01, 0x00,
         // 0x23: Max sample rate (25,000,000 Hz = 0x017D7840, 32-bit BE)

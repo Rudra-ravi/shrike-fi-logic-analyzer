@@ -128,7 +128,31 @@ sigrok-cli -d ols:conn=/dev/ttyACM0 --config samplerate=25M --samples 128 -o cap
 sigrok-cli -d ols:conn=/dev/ttyACM0 --config samplerate=25M:rle=on --samples 128 -o rle.sr
 ```
 
-### Swiss-Army-Knife Serial CLI
+### Lightweight PC-Side Swiss-Army CLI (`pc/shrike_cli.py`)
+All heavy compute (RLE expansion, per-channel frequency/duty-cycle metrology, UART/SPI/I2C protocol decoding, terminal waveform rendering, and `.sr`/`.vcd`/`.csv` export) runs on the PC so the Shrike-Fi firmware stays ultra-thin:
+
+```bash
+# Board info, FPGA status, Qwiic I2C scan & ADC1 voltage
+python3 pc/shrike_cli.py -p /dev/ttyACM0 info
+
+# 25 MHz hardware self-test
+python3 pc/shrike_cli.py -p /dev/ttyACM0 selftest
+
+# Capture waveforms, render in terminal, print per-channel freq/duty, export to PulseView (.sr) / GTKWave (.vcd)
+python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 25M --rle -o capture.sr
+
+# PC-side protocol decoders (UART, SPI, I2C)
+python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 1M --decode uart --uart-baud 115200
+python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 10M --decode spi
+python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 2M --decode i2c
+
+# Hardware signal generator (GPIO0), Qwiic I2C scan (GPIO6/7), and live ADC1 voltmeter (GPIO1)
+python3 pc/shrike_cli.py -p /dev/ttyACM0 gen 1m
+python3 pc/shrike_cli.py -p /dev/ttyACM0 i2c
+python3 pc/shrike_cli.py -p /dev/ttyACM0 volt --watch
+```
+
+### Direct Serial Swiss-Army CLI
 Open any serial terminal (`115200 8N1`, no line ending needed) and press:
 - `S` — Print status (`Shrike-Fi LA v2.1 | FPGA=0xA4 | CLK=25MHz | RAM=256B+RLE | GEN=OFF | CH0=... Hz`)
 - `G` — Cycle hardware signal generator on `GPIO0` (`OFF` → `12.5 kHz` → `100 kHz` → `1 MHz`)
