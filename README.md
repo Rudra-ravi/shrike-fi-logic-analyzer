@@ -129,34 +129,38 @@ python3 tests/hw_test.py /dev/ttyACM0 115200
 5. Click **Scan for devices** → select **Shrike-Fi Logic Analyzer**.
 
 ### `sigrok-cli`
+Use system `sigrok-cli` or the bundled wrapper [scripts/run_sigrok.sh](scripts/run_sigrok.sh):
 ```bash
 # Scan
-sigrok-cli -d ols:conn=/dev/ttyACM0 --scan
+./scripts/run_sigrok.sh -d ols:conn=/dev/ttyACM0:serialcomm=115200/8n1 --scan
 
-# Capture 128 samples at 25 MHz
-sigrok-cli -d ols:conn=/dev/ttyACM0 --config samplerate=25M --samples 128 -o capture.sr
+# Capture 256 samples at 20 MHz
+./scripts/run_sigrok.sh -d ols:conn=/dev/ttyACM0:serialcomm=115200/8n1 \
+  --config samplerate=20MHz --samples 256 -o capture.sr
 
 # Capture with hardware RLE compression enabled
-sigrok-cli -d ols:conn=/dev/ttyACM0 --config samplerate=25M:rle=on --samples 128 -o rle.sr
+./scripts/run_sigrok.sh -d ols:conn=/dev/ttyACM0:serialcomm=115200/8n1 \
+  --config samplerate=20MHz:rle=on --samples 256 -o rle.sr
 ```
 
 ### Lightweight PC-Side Swiss-Army CLI (`pc/shrike_cli.py`)
-All heavy compute (RLE expansion, per-channel frequency/duty-cycle metrology, UART/SPI/I2C protocol decoding, terminal waveform rendering, and `.sr`/`.vcd`/`.csv` export) runs on the PC so the Shrike-Fi firmware stays ultra-thin:
+All heavy compute (RLE expansion, full-period frequency/duty-cycle metrology, UART/SPI/I2C decoding, direct `--sigrok` bridge to 100+ `libsigrokdecode` decoders, terminal waveform rendering, and `.sr`/`.vcd`/`.csv` export) runs on the PC so the Shrike-Fi firmware stays ultra-thin. See **[docs/PROTOCOLS.md](docs/PROTOCOLS.md)** for the full 1-wire / 2-wire / 3-wire / 4-wire protocol cookbook.
 
 ```bash
 # Board info, FPGA status, Qwiic I2C scan & ADC1 voltage
 python3 pc/shrike_cli.py -p /dev/ttyACM0 info
 
-# 25 MHz hardware self-test
+# 20 MHz hardware self-test
 python3 pc/shrike_cli.py -p /dev/ttyACM0 selftest
 
 # Capture waveforms, render in terminal, print per-channel freq/duty, export to PulseView (.sr) / GTKWave (.vcd)
-python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 25M --rle -o capture.sr
+python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 20M --rle -o capture.sr
 
-# PC-side protocol decoders (UART, SPI, I2C)
-python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 1M --decode uart --uart-baud 115200
-python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 10M --decode spi
-python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 2M --decode i2c
+# Built-in PC decoders (UART, SPI Modes 0-3, I2C) + direct --sigrok bridge (100+ protocols)
+python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 2M --rle --trig-fall 0x01 --decode uart --uart-baud 115200
+python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 20M --rle --trig-fall 0x10 --decode spi --spi-pins 0,1,3,4 --spi-mode 0
+python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 2M --rle --trig-mask 0x03 --trig-val 0x01 --decode i2c --i2c-pins 0,1
+python3 pc/shrike_cli.py -p /dev/ttyACM0 capture -r 20M --rle --trig-rise 0x01 --sigrok "rgb_led_ws281x:din=CH0"
 
 # Hardware signal generator (GPIO0), Qwiic I2C scan (GPIO6/7), and live ADC1 voltmeter (GPIO1)
 python3 pc/shrike_cli.py -p /dev/ttyACM0 gen 1m
@@ -166,18 +170,19 @@ python3 pc/shrike_cli.py -p /dev/ttyACM0 volt --watch
 
 ### Direct Serial Swiss-Army CLI
 Open any serial terminal (`115200 8N1`, no line ending needed) and press:
-- `S` — Print status (`Shrike-Fi LA v2.1 | FPGA=0xA4 | CLK=25MHz | RAM=256B+RLE | GEN=OFF | CH0=... Hz`)
-- `G` — Cycle hardware signal generator on `GPIO0` (`OFF` → `12.5 kHz` → `100 kHz` → `1 MHz`)
-- `F` — Measure frequency on `CH0` (`GPIO8`) while preserving `GPIO0` generator output
+- `S` — Print status (`Shrike-Fi LA v2.5 | FPGA=0xA0 | CLK=20MHz | RAM=256B+RLE | GEN=OFF`)
+- `G` — Cycle hardware signal generator (`OFF` → `10 kHz` → `100 kHz` → `1 MHz`)
+- `F` — Measure frequency on `CH0` while preserving generator output
 - `I` — 9-clock I2C bus-unstick + scan `0x08..0x77` on Qwiic (`GPIO6=SCL, GPIO7=SDA`)
-- `V` — Read DC voltage in mV on header `GPIO1` (`ADC1_CH0`)
+- `V` — Read eFuse-calibrated DC voltage in mV on header `GPIO1` (`ADC1_CH0`)
 - `?` — Print quick command help
 
 ---
 
 ## Hardware Engineering Notes
 
-- **FPGA Utilisation (`SLG47910V`)**: `319/560` SLG_LUT (56%), `234/1120` SLG_FF (20%), `16/40` SLG_RAM (40%), `40.58 MHz` typical Fmax.
+- **FPGA Utilisation (`SLG47910V`)**: `325/560` SLG_LUT (58%), `220/1120` SLG_FF (19%), `16/40` SLG_RAM (40%), `69/560` SLG_CARRY (12%), `0` unmapped (`100.0%` coverage). Strict worst-case STA: **`24.33 MHz` RCworst / `45.41 MHz` Typical** (PMOD) and **`22.88 MHz` RCworst / `42.96 MHz` Typical** (side header).
+- **Verified Endurance & Throughput**: `0 / 1,000` timeouts & `0 / 1,000` bit errors across `256,000` consecutive bytes over Native USB (**`579.5 cap/s`**, **`1.59 ms` p50**, **`144.9 KB/s`**); **`+0.000%`** frequency error across `10 kHz–500 kHz` via crystal `X1`.
 - **Why Distributed LUTRAM (`SLG_RAM`) instead of `SLG_BRAM`?**
   During live silicon bring-up on the Shrike-Fi, `SLG_BRAM` bitstreams packed by `forgefpga-flow` read back `0x00` even when timing closed and `HEADER_320/321` were cleared, whereas `SLG_RAM` (distributed LUTRAM) worked 100% reliably on the first try at up to 40+ MHz. Once `SLG_BRAM` hardware packing is resolved upstream in `forgefpga-flow`, switching `mem` back to `SLG_BRAM` will unlock the full 4,096-byte raw burst buffer with a 1-line RTL change.
 

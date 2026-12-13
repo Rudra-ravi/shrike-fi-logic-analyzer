@@ -10,8 +10,11 @@ Dependencies: Python 3 stdlib + pyserial
 
 import argparse
 import io
+import os
 import struct
+import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from typing import List, Optional, Tuple
@@ -223,6 +226,11 @@ def decode_uart(samples: List[int], rate_hz: float, ch: int = 0, baud: int = 115
     spb = rate_hz / baud
     out = []
     i = 0
+    # If capture starts mid-BREAK (initial LOW longer than 8.5 bit periods), skip to idle HIGH
+    if bits and bits[0] == 0:
+        first_hi = next((k for k, v in enumerate(bits) if v == 1), len(bits))
+        if first_hi > int(spb * 8.5):
+            i = first_hi
     while i < len(bits) - int(spb * 9.5):
         if (i == 0 and bits[0] == 0) or (i > 0 and bits[i - 1] == 1 and bits[i] == 0):  # Start bit
             stop_idx = int(round(i + 9.5 * spb))
@@ -389,6 +397,8 @@ def main():
     p_c.add_argument("--spi-pins", default="0,1,2,3", help="SPI channels SCK,MOSI,MISO,CS (default: 0,1,2,3)")
     p_c.add_argument("--spi-mode", type=int, choices=[0, 1, 2, 3], default=0, help="SPI CPOL/CPHA mode (default: 0)")
     p_c.add_argument("--i2c-pins", default="0,1", help="I2C channels SCL,SDA (default: 0,1)")
+    p_c.add_argument("--sigrok", help="Pipe capture directly into sigrok-cli -P <spec> (any of 100+ decoders, e.g. 'rgb_led_ws281x:din=CH0')")
+    p_c.add_argument("--sigrok-ann", help="Optional sigrok-cli -A <annotation> filter")
     p_c.add_argument("-o", "--out", help="Export file (.sr, .vcd, or .csv)")
 
     args = p.parse_args()
@@ -465,6 +475,27 @@ def main():
                 scl, sda = [int(x) for x in args.i2c_pins.split(",")]
                 ev = decode_i2c(samples, scl_ch=scl, sda_ch=sda)
                 print(f"\nI2C (SCL={scl} SDA={sda}): {' '.join(ev)}")
+            if args.sigrok:
+                sr_script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "run_sigrok.sh")
+                sr_bin = sr_script if os.path.exists(sr_script) else "sigrok-cli"
+                with tempfile.NamedTemporaryFile(suffix=".sr", delete=False) as tf:
+                    tmp_sr = tf.name
+                try:
+                    export_sr(tmp_sr, samples, actual_rate)
+                    cmd = [sr_bin, "-i", tmp_sr, "-P", args.sigrok]
+                    if args.sigrok_ann:
+                        cmd += ["-A", args.sigrok_ann]
+                    r = subprocess.run(cmd, capture_output=True, text=True)
+                    print(f"\nsigrok-cli ({args.sigrok}):")
+                    if r.stdout.strip():
+                        print(r.stdout.strip())
+                    elif r.stderr.strip():
+                        print(r.stderr.strip())
+                    else:
+                        print("(no decoded events)")
+                finally:
+                    if os.path.exists(tmp_sr):
+                        os.remove(tmp_sr)
             if args.out:
                 if args.out.endswith(".sr"):
                     export_sr(args.out, samples, actual_rate)
