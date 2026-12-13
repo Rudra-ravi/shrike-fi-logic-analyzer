@@ -208,21 +208,35 @@ void app_main(void) {
     sump_init(&sump, transport_write, hardware_capture, handle_aux_cmd, NULL);
 
     uint8_t rx[64];
+    uint32_t idle_spins = 0;
     while (true) {
+        bool active = false;
+
         int n_usb = usb_serial_jtag_read_bytes(rx, sizeof(rx), 0);
         if (n_usb > 0) {
             s_active_port = PORT_USB;
+            active = true;
             for (int i = 0; i < n_usb; i++) {
                 sump_feed_byte(&sump, rx[i]);
             }
         }
 
-        int n_uart = uart_read_bytes(UART_NUM_0, rx, sizeof(rx), pdMS_TO_TICKS(1));
+        int n_uart = uart_read_bytes(UART_NUM_0, rx, sizeof(rx), 0);
         if (n_uart > 0) {
             s_active_port = PORT_UART0;
+            active = true;
             for (int i = 0; i < n_uart; i++) {
                 sump_feed_byte(&sump, rx[i]);
             }
+        }
+
+        if (active) {
+            idle_spins = 0;
+        } else if (idle_spins < 25) {
+            esp_rom_delay_us(20);
+            idle_spins++;
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(1));
         }
     }
 }

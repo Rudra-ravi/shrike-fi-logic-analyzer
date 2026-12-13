@@ -76,7 +76,7 @@ int main(void) {
         0x80, 0xFF, 0xFF, 0xFF, 0x00, // huge divider -> clamp 4095
         0x81, 0xFF, 0xFF, 0xFF, 0xFF, // huge count -> clamp 256
         0x82, 0x38, 0x01, 0x00, 0x00, // FLAG_RLE enabled
-        0xC2, 0x00, 0x0F, 0xF0, 0x00, // rise=0x0F, fall=0xF0
+        0xC2, 0x00, 0x0F, 0xF0, 0xEE, // Shrike-tagged rise=0x0F, fall=0xF0
         0xFE, 0x11, 0x22, 0x33, 0x44, // unknown long command (must consume 4 bytes)
         0x01
     };
@@ -87,6 +87,11 @@ int main(void) {
     assert(last_cfg.rle_mode == true);
     assert(last_cfg.trig_rise == 0x0F && last_cfg.trig_fall == 0xF0);
     assert(tx_len == 256);
+    // Standard libsigrok 0xC2 (without 0xEE tag) must NOT set edge masks
+    const uint8_t ols_c2[] = { 0xC2, 0x12, 0x34, 0x56, 0x08, 0x01 };
+    tx_len = 0;
+    feed_bytes(&s, ols_c2, sizeof(ols_c2));
+    assert(last_cfg.trig_rise == 0 && last_cfg.trig_fall == 0 && tx_len == 256);
     printf("[PASS] Boundary clamping, RLE/edge flags & unknown-opcode fuzzing\n");
 
     // 5. Aborted capture must emit 0 bytes (no stale zero flood on 0x00 abort)

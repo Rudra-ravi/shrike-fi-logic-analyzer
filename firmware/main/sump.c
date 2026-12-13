@@ -48,7 +48,7 @@ static void sump_send_metadata(sump_ctx_t *s) {
         // 0x01: Device name
         0x01, 'S','h','r','i','k','e','-','F','i',' ','L','o','g','i','c',' ','A','n','a','l','y','z','e','r', 0x00,
         // 0x02: FPGA firmware version
-        0x02, '2','.','3', 0x00,
+        0x02, '2','.','5', 0x00,
         // 0x21: Sample memory (256 bytes = 0x00000100, 32-bit BE)
         0x21, 0x00, 0x00, 0x01, 0x00,
         // 0x23: Max sample rate (20,000,000 Hz = 0x01312D00, 32-bit BE)
@@ -129,9 +129,16 @@ static void sump_handle_long_cmd(sump_ctx_t *s) {
             s->cfg.trig_val = d[0];
             break;
         case SUMP_CMD_TRIG0_CFG:
-            // Optional edge masks packed in upper bytes for custom CLI tools
-            s->cfg.trig_rise = d[1];
-            s->cfg.trig_fall = d[2];
+            // Standard libsigrok OLS sends trigger delay/flags in 0xC2 (d[3] != 0xEE).
+            // Only decode Shrike edge-trigger masks when tagged with d[3] == 0xEE so
+            // PulseView/sigrok-cli trigger configs never collide with trig_rise/trig_fall.
+            if (d[3] == 0xEE) {
+                s->cfg.trig_rise = d[1];
+                s->cfg.trig_fall = d[2];
+            } else {
+                s->cfg.trig_rise = 0;
+                s->cfg.trig_fall = 0;
+            }
             break;
         default:
             break;

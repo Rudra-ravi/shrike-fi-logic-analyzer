@@ -123,7 +123,7 @@ class ShrikeDevice:
         self._sump_long(0x82, flags & 0xFF, (flags >> 8) & 0xFF, 0, 0)
         self._sump_long(0xC0, trig_mask, 0, 0, 0)
         self._sump_long(0xC1, trig_val, 0, 0, 0)
-        self._sump_long(0xC2, 0, trig_rise, trig_fall, 0)
+        self._sump_long(0xC2, 0, trig_rise, trig_fall, 0xEE)
 
         self.ser.write(b"\x03" if selftest else b"\x01")
         try:
