@@ -1,0 +1,23 @@
+# Local toolchains & downloads (reproduced via scripts/setup_toolchain.sh)
+tools/
+
+# FPGA build outputs
+fpga/build/
+*.vvp
+*.vcd
+*.fst
+
+# ESP-IDF build outputs & local config
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+
+# Host test binaries
+tests/test_sump
+
+# OS / Editor files
+.DS_Store
+*.swp
+__pycache__/
+*.pyc

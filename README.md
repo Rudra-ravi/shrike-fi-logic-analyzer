@@ -1,0 +1,150 @@
+# Shrike-Fi Logic Analyzer (`sigrok` / PulseView)
+
+**The first 100% open-source, CLI-built FPGA + ESP32-S3 Logic Analyzer & Swiss-Army-Knife Lab Tool for the [Vicharak Shrike-Fi](https://github.com/vicharak-in/shrike).**
+
+Built with **zero proprietary vendor IDEs** — pure Verilog synthesized and packed to a 46,408-byte **Renesas ForgeFPGA (`SLG47910V`)** bitstream using [`Project-Inkwell/forgefpga-flow`](https://github.com/Project-Inkwell/forgefpga-flow) (`yowasp-yosys` + `nextpnr-himbaechel`), embedded directly into an **ESP-IDF** firmware image for the onboard **ESP32-S3FN8**, and speaking the standard **SUMP (`ols`)** protocol natively to **sigrok-cli** and **PulseView**.
+
+---
+
+## Features
+
+- **25 MHz Deterministic Hardware Sampling**: Driven by the SLG47910V's internal `SLG_PLL` (`FBDIV=30, REFDIV=2, POSTDIV1=6, POSTDIV2=5`), zero-jitter 2-FF synchronized 8-channel capture.
+- **Native SUMP (`ols`) v2 Protocol**: Plug-and-play with **PulseView** and **sigrok-cli** over either USB-C port (Native USB-Serial/JTAG `/dev/ttyACM*` or CH9102X UART0 `/dev/ttyUSB*`).
+- **Real-Time Hardware RLE Compression**: 7-channel native SUMP Run-Length Encoding in FPGA fabric (compresses up to 127 idle cycles per byte → **up to 8,000+ cycles** of SPI/I2C/UART burst capture).
+- **Level + Rising-Edge Hardware Trigger Engine**: Full-speed 25 MHz combinational/pipelined trigger matching with pre-trigger circular ring buffering.
+- **Built-In Signal Generator (`GPIO0`)**: Programmable hardware square-wave generator (`OFF` / `10 kHz` / `100 kHz` / `1 MHz`) for instant loopback testing or DUT stimulation.
+- **CH0 Frequency Estimator & Swiss-Army CLI**: Coexists seamlessly with binary SUMP — send `S` (status), `F` (CH0 frequency in Hz), `G` (cycle signal generator), or `?` (help) from any serial terminal.
+- **Auto-Configured FPGA on Boot**: The 46,408-byte `bitstream_spi.bin` is embedded inside the ESP32-S3 firmware (`EMBED_FILES`) and streamed automatically over SPI2 on power-up with a hardware self-test.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    P["PMOD J6 Probes\n(GPIO8..GPIO15, 3.3V)"] --> FPGA
+    GEN["Signal Gen Output\n(GPIO0)"] <-- FPGA
+    subgraph FPGA["Renesas ForgeFPGA SLG47910V (25 MHz SLG_PLL)"]
+        SYNC["2-FF Sync"] --> DIV["Clock Divider\n(25 MHz / (div+1))"]
+        DIV --> TRIG["Level + Edge\nTrigger Engine"]
+        TRIG --> RLE["Raw / RLE\nEncoder"]
+        RLE --> RAM["128x8 LUTRAM\nRing Buffer"]
+        RAM --> SPIS["SPI Slave\n(Mode 0)"]
+    end
+    SPIS <-->|"SPI2 (GPIO10-13) + EN/PWR (GPIO9/8)"| MCU
+    subgraph MCU["ESP32-S3FN8 (ESP-IDF)"]
+        LOAD["Boot Bitstream\nLoader (46 KB)"]
+        SUMP["SUMP (ols) v2 +\nSwiss-Army CLI"]
+    end
+    SUMP <-->|"USB-C (Native USB or CH9102X)"| PC["sigrok-cli / PulseView"]
+```
+
+---
+
+## Hardware Pinout (Shrike-Fi v1_r0.3)
+
+Verified directly from [docs/shrike-fi_schematics.pdf](docs/shrike-fi_schematics.pdf):
+
+### Logic Analyzer Probes — PMOD Connector `J6` (3.3 V Logic Max!)
+
+| Channel | PMOD J6 Pin | FPGA Pin | Notes |
+| :---: | :---: | :---: | :--- |
+| **CH0** | Pin 6 | `GPIO8` | Also used by `F` frequency estimator |
+| **CH1** | Pin 5 | `GPIO9` | |
+| **CH2** | Pin 8 | `GPIO10` | |
+| **CH3** | Pin 7 | `GPIO11` | |
+| **CH4** | Pin 10 | `GPIO12` | |
+| **CH5** | Pin 9 | `GPIO13` | |
+| **CH6** | Pin 12 | `GPIO14` | |
+| **CH7** | Pin 11 | `GPIO15` | |
+| **GND** | Pins 3, 4 | `GND` | Connect to DUT ground |
+| **3.3 V** | Pins 1, 2 | `VDD_3V3` | Power rail (output) |
+
+### Auxiliary & Internal Pins
+
+| Function | Pin | Notes |
+| :--- | :--- | :--- |
+| **Signal Generator Out** | FPGA `GPIO0` (Header J5 Pin 16) | Wire to `CH0` (`GPIO8`) for instant loopback test |
+| **FPGA Status LED** | FPGA `GPIO16` (Blue LED D12) | Lit while armed / capturing |
+| **MCU Activity LED** | ESP32-S3 `GPIO21` (Blue LED D13) | Lit during capture & readout |
+| **Internal SPI2 Bridge** | ESP32 `GPIO8–13` ↔ FPGA `PWR/EN/GPIO3–6` | Onboard (no external wiring needed) |
+
+> **Warning:** SLG47910V I/Os are **3.3 V max**. Do not connect 5 V signals without a level shifter or series resistor divider.
+
+---
+
+## Quick Start (100% CLI)
+
+### Prerequisites
+- Linux with `git`, `cmake`, `ninja`, `g++`, `python3`, `iverilog`, `vvp`
+- [ESP-IDF v5.x / v6.x](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/get-started/) (`IDF_PATH` exported or passed to `make`)
+
+### 1. Install the Open-Source FPGA Toolchain
+```bash
+./scripts/setup_toolchain.sh
+```
+This clones `Project-Inkwell/forgefpga-flow`, installs `yowasp-yosys 0.71` in `tools/.venv`, and builds `nextpnr-himbaechel` for `slg47910`.
+
+### 2. Simulate, Synthesize, Test & Build Everything
+```bash
+make all
+```
+Or run individual targets:
+```bash
+make fpga-sim     # Icarus Verilog testbench (raw, edge+RLE, signal generator)
+make fpga         # Synthesize & P&R -> fpga/build/bitstream_spi.bin (46,408 bytes)
+make test-sump    # Host C unit tests for SUMP protocol
+make firmware     # Build ESP32-S3 firmware with embedded FPGA bitstream
+```
+
+### 3. Flash & Verify Live Hardware
+```bash
+make flash PORT=/dev/ttyACM0
+
+# Run automated live hardware verification (boot, SUMP ID/metadata, 25 MHz capture, CLI)
+python3 tests/hw_test.py /dev/ttyACM0 115200
+```
+
+---
+
+## Using with `sigrok-cli` & PulseView
+
+### PulseView
+1. Plug in your Shrike-Fi via USB-C.
+2. Click **Connect to Device**.
+3. Driver: **OpenBench Logic Sniffer & SUMP compatibles (`ols`)**.
+4. Interface: **Serial Port** → `/dev/ttyACM0` (or `/dev/ttyUSB0`) at `115200` baud.
+5. Click **Scan for devices** → select **Shrike-Fi Logic Analyzer**.
+
+### `sigrok-cli`
+```bash
+# Scan
+sigrok-cli -d ols:conn=/dev/ttyACM0 --scan
+
+# Capture 128 samples at 25 MHz
+sigrok-cli -d ols:conn=/dev/ttyACM0 --config samplerate=25M --samples 128 -o capture.sr
+
+# Capture with hardware RLE compression enabled
+sigrok-cli -d ols:conn=/dev/ttyACM0 --config samplerate=25M:rle=on --samples 128 -o rle.sr
+```
+
+### Swiss-Army-Knife Serial CLI
+Open any serial terminal (`115200 8N1`, no line ending needed) and press:
+- `S` — Print status (`Shrike-Fi LA v2.0 | FPGA=0xA4 | CLK=25MHz | RAM=128B+RLE | GEN=OFF | CH0=... Hz`)
+- `G` — Cycle hardware signal generator on `GPIO0` (`OFF` → `10 kHz` → `100 kHz` → `1 MHz`)
+- `F` — Measure frequency on `CH0` (`GPIO8`)
+- `?` — Print quick command help
+
+---
+
+## Hardware Engineering Notes
+
+- **FPGA Utilisation (`SLG47910V`)**: `319/560` SLG_LUT (56%), `234/1120` SLG_FF (20%), `16/40` SLG_RAM (40%), `40.58 MHz` typical Fmax.
+- **Why Distributed LUTRAM (`SLG_RAM`) instead of `SLG_BRAM`?**
+  During live silicon bring-up on the Shrike-Fi, `SLG_BRAM` bitstreams packed by `forgefpga-flow` read back `0x00` even when timing closed and `HEADER_320/321` were cleared, whereas `SLG_RAM` (distributed LUTRAM) worked 100% reliably on the first try at up to 40+ MHz. Once `SLG_BRAM` hardware packing is resolved upstream in `forgefpga-flow`, switching `mem` back to `SLG_BRAM` will unlock the full 4,096-byte raw burst buffer with a 1-line RTL change.
+
+---
+
+## License
+
+[MIT](LICENSE)

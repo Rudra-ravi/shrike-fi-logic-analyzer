@@ -1,0 +1,27 @@
+# Shrike-Fi (Vicharak v1_r0.3) Pin Constraints for Renesas ForgeFPGA SLG47910V
+# Verified against shrike-fi_schematics.pdf
+
+# 50 MHz On-Chip Oscillator (feeds internal SLG_PLL -> 20 MHz)
+set_io clk_en OSC_CTRL_EN
+
+# SPI Slave Bridge to ESP32-S3 (SPI2: SCK=GPIO12, CS=GPIO10, MOSI=GPIO11, MISO=GPIO13)
+set_io spi_sck  GPIO3 -pullup no
+set_io spi_cs_n GPIO4 -pullup 1x
+set_io spi_mosi GPIO5 -pullup no
+set_io spi_miso GPIO6 -pullup no -drive 2x
+
+# 8-Channel Logic Analyzer Probes (PMOD J6: pins 6,5,8,7,10,9,12,11)
+set_io probe[0] GPIO8  -pullup no
+set_io probe[1] GPIO9  -pullup no
+set_io probe[2] GPIO10 -pullup no
+set_io probe[3] GPIO11 -pullup no
+set_io probe[4] GPIO12 -pullup no
+set_io probe[5] GPIO13 -pullup no
+set_io probe[6] GPIO14 -pullup no
+set_io probe[7] GPIO15 -pullup no
+
+# Swiss-Army-Knife Signal Generator Output (Header J5 Pin 16 -> F_GPIO0)
+set_io gen_out GPIO0 -drive 2x
+
+# Onboard FPGA Blue LED (D12, active high)
+set_io led GPIO16 -drive 1x
