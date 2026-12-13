@@ -14,7 +14,7 @@ import struct
 import sys
 import time
 import zipfile
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import serial
 
@@ -97,6 +97,7 @@ class ShrikeDevice:
         trig_val: int = 0,
         trig_rise: int = 0,
         trig_fall: int = 0,
+        pre_pct: Optional[int] = None,
         selftest: bool = False,
     ) -> Tuple[List[int], float]:
         """Configure FPGA via SUMP, trigger capture, return chronological samples + actual rate."""
@@ -108,8 +109,13 @@ class ShrikeDevice:
         actual_rate = FPGA_BASE_CLK_HZ / (fpga_div + 1)
 
         count = max(4, min(MAX_RAM_BYTES, ((samples + 3) // 4) * 4))
+        has_trig = bool(trig_mask or trig_rise or trig_fall)
+        if pre_pct is None:
+            pre_pct = 10 if has_trig else 0
+        pre_pct = max(0, min(95, pre_pct))
+        post_samples = max(4, (((count * (100 - pre_pct)) // 100 + 3) // 4) * 4)
         rc_word = (count // 4) - 1
-        dc_word = rc_word
+        dc_word = max(0, min(rc_word, (post_samples // 4) - 1))
 
         self._sump_long(0x80, div_100m & 0xFF, (div_100m >> 8) & 0xFF, (div_100m >> 16) & 0xFF, 0)
         self._sump_long(0x81, rc_word & 0xFF, (rc_word >> 8) & 0xFF, dc_word & 0xFF, (dc_word >> 8) & 0xFF)
@@ -120,9 +126,14 @@ class ShrikeDevice:
         self._sump_long(0xC2, 0, trig_rise, trig_fall, 0)
 
         self.ser.write(b"\x03" if selftest else b"\x01")
-        raw = self.ser.read(count)
+        try:
+            raw = self.ser.read(count)
+        except KeyboardInterrupt:
+            self.reset()
+            raise
         if len(raw) != count:
-            raise RuntimeError(f"Capture timeout: got {len(raw)}/{count} bytes")
+            self.reset()
+            raise RuntimeError(f"Capture timeout: got {len(raw)}/{count} bytes (FPGA cleanly aborted)")
 
         # SUMP returns newest-first; reverse to chronological (oldest-first)
         chrono = list(reversed(raw))
@@ -223,7 +234,10 @@ def decode_uart(samples: List[int], rate_hz: float, ch: int = 0, baud: int = 115
     return out
 
 
-def decode_spi(samples: List[int], sck_ch: int = 0, mosi_ch: int = 1, miso_ch: int = 2, cs_ch: int = 3):
+def decode_spi(samples: List[int], sck_ch: int = 0, mosi_ch: int = 1, miso_ch: int = 2, cs_ch: int = 3, mode: int = 0):
+    cpol = (mode >> 1) & 1
+    cpha = mode & 1
+    sample_on_rising = (cpol == cpha)  # Mode 0 & 3 sample on rising edge; Mode 1 & 2 on falling edge
     mosi_bytes, miso_bytes = [], []
     m_cur = i_cur = bit = 0
     for idx in range(1, len(samples)):
@@ -231,7 +245,9 @@ def decode_spi(samples: List[int], sck_ch: int = 0, mosi_ch: int = 1, miso_ch: i
         if (cur >> cs_ch) & 1:
             bit = m_cur = i_cur = 0
             continue
-        if not ((prev >> sck_ch) & 1) and ((cur >> sck_ch) & 1):  # Mode 0 rising edge
+        psck, csck = (prev >> sck_ch) & 1, (cur >> sck_ch) & 1
+        edge = (not psck and csck) if sample_on_rising else (psck and not csck)
+        if edge:
             m_cur = (m_cur << 1) | ((cur >> mosi_ch) & 1)
             i_cur = (i_cur << 1) | ((cur >> miso_ch) & 1)
             bit += 1
@@ -341,7 +357,7 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("info", help="Query SUMP ID, metadata, FPGA status, Qwiic I2C, and ADC1")
-    sub.add_parser("selftest", help="Run 25 MHz FPGA counter self-test")
+    sub.add_parser("selftest", help="Run 20 MHz FPGA counter self-test")
     sub.add_parser("i2c", help="Run 9-clock bus-unstick + Qwiic I2C scan (GPIO6/7)")
 
     p_v = sub.add_parser("volt", help="Read DC voltage on header GPIO1 (ADC1_CH0)")
@@ -351,16 +367,21 @@ def main():
     p_g.add_argument("mode", nargs="?", choices=["cycle", "off", "10k", "100k", "1m"], default="cycle")
 
     p_c = sub.add_parser("capture", help="Capture waveforms, compute PC metrics, decode & export")
-    p_c.add_argument("-r", "--rate", default="1M", help="Sample rate (e.g. 25M, 1M, 100K)")
+    p_c.add_argument("-r", "--rate", default="1M", help="Sample rate (e.g. 20M, 1M, 100K)")
     p_c.add_argument("-n", "--samples", type=int, default=MAX_RAM_BYTES, help="Raw bytes (4..256)")
     p_c.add_argument("--rle", action="store_true", help="Enable 7-ch hardware RLE compression")
+    p_c.add_argument("--pre", type=int, default=None, help="Pre-trigger buffer %% (0..95; default 10 when triggered)")
     p_c.add_argument("--trig-mask", type=lambda x: int(x, 0), default=0)
     p_c.add_argument("--trig-val", type=lambda x: int(x, 0), default=0)
     p_c.add_argument("--trig-rise", type=lambda x: int(x, 0), default=0)
     p_c.add_argument("--trig-fall", type=lambda x: int(x, 0), default=0)
     p_c.add_argument("--selftest", action="store_true", help="Capture FPGA internal test counter")
     p_c.add_argument("--decode", choices=["uart", "spi", "i2c"], help="Run PC protocol decoder")
+    p_c.add_argument("--uart-ch", type=int, default=0, help="UART RX/TX channel (default: 0)")
     p_c.add_argument("--uart-baud", type=int, default=115200)
+    p_c.add_argument("--spi-pins", default="0,1,2,3", help="SPI channels SCK,MOSI,MISO,CS (default: 0,1,2,3)")
+    p_c.add_argument("--spi-mode", type=int, choices=[0, 1, 2, 3], default=0, help="SPI CPOL/CPHA mode (default: 0)")
+    p_c.add_argument("--i2c-pins", default="0,1", help="I2C channels SCL,SDA (default: 0,1)")
     p_c.add_argument("-o", "--out", help="Export file (.sr, .vcd, or .csv)")
 
     args = p.parse_args()
@@ -417,6 +438,7 @@ def main():
                 trig_val=args.trig_val,
                 trig_rise=args.trig_rise,
                 trig_fall=args.trig_fall,
+                pre_pct=args.pre,
                 selftest=args.selftest,
             )
             print(f"Captured {len(samples)} samples @ {actual_rate/1e6:.4f} MHz (RLE={args.rle})")
@@ -426,14 +448,16 @@ def main():
                 if m["active"]:
                     print(f"  CH{m['ch']}: freq={m['freq_hz']:.1f} Hz | duty={m['duty']:.1f}% | rises={m['rises']} falls={m['falls']}")
             if args.decode == "uart":
-                data = decode_uart(samples, actual_rate, ch=0, baud=args.uart_baud)
-                print(f"\nUART (CH0 @ {args.uart_baud}): {bytes(data)!r}")
+                data = decode_uart(samples, actual_rate, ch=args.uart_ch, baud=args.uart_baud)
+                print(f"\nUART (CH{args.uart_ch} @ {args.uart_baud}): {bytes(data)!r}")
             elif args.decode == "spi":
-                mosi, miso = decode_spi(samples)
-                print(f"\nSPI (SCK=0 MOSI=1 MISO=2 CS=3): MOSI={bytes(mosi).hex(' ')} MISO={bytes(miso).hex(' ')}")
+                sck, mosi_ch, miso_ch, cs_ch = [int(x) for x in args.spi_pins.split(",")]
+                mosi, miso = decode_spi(samples, sck_ch=sck, mosi_ch=mosi_ch, miso_ch=miso_ch, cs_ch=cs_ch, mode=args.spi_mode)
+                print(f"\nSPI Mode {args.spi_mode} (SCK={sck} MOSI={mosi_ch} MISO={miso_ch} CS={cs_ch}): MOSI={bytes(mosi).hex(' ')} MISO={bytes(miso).hex(' ')}")
             elif args.decode == "i2c":
-                ev = decode_i2c(samples)
-                print(f"\nI2C (SCL=0 SDA=1): {' '.join(ev)}")
+                scl, sda = [int(x) for x in args.i2c_pins.split(",")]
+                ev = decode_i2c(samples, scl_ch=scl, sda_ch=sda)
+                print(f"\nI2C (SCL={scl} SDA={sda}): {' '.join(ev)}")
             if args.out:
                 if args.out.endswith(".sr"):
                     export_sr(args.out, samples, actual_rate)

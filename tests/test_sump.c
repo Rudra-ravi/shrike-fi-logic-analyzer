@@ -14,9 +14,14 @@ static void mock_write(const uint8_t *data, size_t len, void *ctx) {
 }
 
 static sump_config_t last_cfg;
+static bool mock_abort_next = false;
 static bool mock_capture(const sump_config_t *cfg, uint8_t *out, void *ctx) {
     (void)ctx;
     last_cfg = *cfg;
+    if (mock_abort_next) {
+        mock_abort_next = false;
+        return false;
+    }
     for (uint16_t i = 0; i < cfg->read_count; i++) {
         out[i] = (uint8_t)(i & 0xFF);
     }
@@ -83,6 +88,13 @@ int main(void) {
     assert(last_cfg.trig_rise == 0x0F && last_cfg.trig_fall == 0xF0);
     assert(tx_len == 256);
     printf("[PASS] Boundary clamping, RLE/edge flags & unknown-opcode fuzzing\n");
+
+    // 5. Aborted capture must emit 0 bytes (no stale zero flood on 0x00 abort)
+    tx_len = 0;
+    mock_abort_next = true;
+    sump_feed_byte(&s, 0x01);
+    assert(tx_len == 0);
+    printf("[PASS] Aborted capture emits 0 bytes (clean stream recovery)\n");
 
     printf("=== ALL SUMP ASAN/UBSAN PROTOCOL TESTS PASSED ===\n");
     return 0;

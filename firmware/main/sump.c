@@ -73,7 +73,8 @@ static void sump_execute_capture(sump_ctx_t *s) {
     if (count > SUMP_MAX_SAMPLES) count = SUMP_MAX_SAMPLES;
 
     if (!s->capture_fn(&s->cfg, s_capture_buf, s->user_ctx)) {
-        memset(s_capture_buf, 0, count);
+        // Capture was aborted (e.g. 0x00 reset while armed); do not emit fake zero bytes!
+        return;
     }
 
     // SUMP expects reverse chronological order (newest first, oldest last)
