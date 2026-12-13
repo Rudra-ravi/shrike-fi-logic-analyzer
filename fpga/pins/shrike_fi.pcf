@@ -11,14 +11,15 @@ set_io spi_mosi GPIO5 -pullup no
 set_io spi_miso GPIO6 -pullup no -drive 2x
 
 # 8-Channel Logic Analyzer Probes (PMOD J6: pins 6,5,8,7,10,9,12,11)
-set_io probe[0] GPIO8  -pullup no
-set_io probe[1] GPIO9  -pullup no
-set_io probe[2] GPIO10 -pullup no
-set_io probe[3] GPIO11 -pullup no
-set_io probe[4] GPIO12 -pullup no
-set_io probe[5] GPIO13 -pullup no
-set_io probe[6] GPIO14 -pullup no
-set_io probe[7] GPIO15 -pullup no
+# Weak 87k pull-ups (-pullup 1x) prevent floating-pin capacitive crosstalk on unused channels
+set_io probe[0] GPIO8  -pullup 1x
+set_io probe[1] GPIO9  -pullup 1x
+set_io probe[2] GPIO10 -pullup 1x
+set_io probe[3] GPIO11 -pullup 1x
+set_io probe[4] GPIO12 -pullup 1x
+set_io probe[5] GPIO13 -pullup 1x
+set_io probe[6] GPIO14 -pullup 1x
+set_io probe[7] GPIO15 -pullup 1x
 
 # Swiss-Army-Knife Signal Generator Output (Header J5 Pin 16 -> F_GPIO0)
 set_io gen_out GPIO0 -drive 2x

@@ -8,9 +8,9 @@ Built with **zero proprietary vendor IDEs** — pure Verilog synthesized and pac
 
 ## Features
 
-- **20 MHz Deterministic Hardware Sampling (Strict Worst-Case Timing Closure)**: Driven by the SLG47910V's internal `SLG_PLL` (`FBDIV=24, REFDIV=2, POSTDIV1=6, POSTDIV2=5`), exact 100 MHz / 5 SUMP clock ratio, zero-jitter 2-FF synchronized 8-channel capture (`22.95 MHz` worst-case / `42.73 MHz` typical Fmax — zero `--timing-allow-fail`).
-- **Native SUMP (`ols`) v2 Protocol**: Plug-and-play with **PulseView** and **sigrok-cli** (100 MHz SUMP divider compliant) over either USB-C port (Native USB-Serial/JTAG `/dev/ttyACM*` for full USB speed or CH9102X UART0 `/dev/ttyUSB*` at `115200`).
-- **Lossless Real-Time Hardware RLE Compression**: 7-channel native SUMP Run-Length Encoding in FPGA fabric (256×8 single-port `RAM128X1S` = up to **16,000+ cycles** of SPI/I2C/UART burst capture, lossless even on back-to-back `div=0` transitions).
+- **20.000 MHz Crystal-Locked Hardware Sampling (Strict Worst-Case Timing Closure)**: Driven by the onboard 50 MHz crystal oscillator (`X1` on `GPIO2`, `REF_CLK_SEL=1`) via `SLG_PLL` (`FBDIV=24, REFDIV=2, POSTDIV1=6, POSTDIV2=5`), exact 100 MHz / 5 SUMP ratio (`+0.000%` measured frequency error across `10 kHz–500 kHz`), 2-FF synchronized probes with weak `-pullup 1x` anti-crosstalk inputs (`22.88–24.33 MHz` RCworst / `42.96–45.41 MHz` Typical — zero `--timing-allow-fail`).
+- **Native SUMP (`ols`) v2 Protocol**: Plug-and-play with **PulseView** and **sigrok-cli** (100 MHz SUMP divider compliant) over either USB-C port (Native USB-Serial/JTAG `/dev/ttyACM*` at **`330 cap/s` / `3.0 ms` p50** or CH9102X UART0 `/dev/ttyUSB*` at `115200`).
+- **Lossless Real-Time Hardware RLE Compression**: 7-channel native SUMP Run-Length Encoding in FPGA fabric (`256×8` single-port `RAM128X1S` = up to **32,000+ cycles** of SPI/I2C/UART burst capture; verified bit-perfect live UART decode up to **2.00 Mbps**).
 - **Level + Rising/Falling-Edge Hardware Trigger Engine**: Full-speed 20 MHz trigger matching (`mask/val`, `trig_rise`, `trig_fall`) with `pll_lock` gating and clean `prev_samp` initialization.
 - **Built-In Signal Generator (`GPIO0`)**: Programmable hardware square-wave generator (`OFF` / `10 kHz` / `100 kHz` / `1 MHz`) for instant loopback testing or DUT stimulation.
 - **Zero-LUT ESP32-S3 Swiss-Army Lab Tools**: Coexists seamlessly with binary SUMP — send `S` (status), `F` (CH0 frequency in Hz), `G` (cycle signal generator), `I` (Qwiic `GPIO6/7` I2C bus scanner + 9-clock unstick), `V` (`GPIO1` eFuse-calibrated `adc_cali` DC voltmeter in mV), or `?` (help).
@@ -24,11 +24,11 @@ Built with **zero proprietary vendor IDEs** — pure Verilog synthesized and pac
 flowchart LR
     P["PMOD J6 Probes\n(GPIO8..GPIO15, 3.3V)"] --> FPGA
     GEN["Signal Gen Output\n(GPIO0)"] <-- FPGA
-    subgraph FPGA["Renesas ForgeFPGA SLG47910V (25 MHz SLG_PLL)"]
-        SYNC["2-FF Sync"] --> DIV["Clock Divider\n(25 MHz / (div+1))"]
+    subgraph FPGA["Renesas ForgeFPGA SLG47910V (20.000 MHz Crystal SLG_PLL)"]
+        SYNC["2-FF Sync\n(-pullup 1x)"] --> DIV["Clock Divider\n(20 MHz / (div+1))"]
         DIV --> TRIG["Level + Edge\nTrigger Engine"]
         TRIG --> RLE["Raw / RLE\nEncoder"]
-        RLE --> RAM["128x8 LUTRAM\nRing Buffer"]
+        RLE --> RAM["256x8 LUTRAM\nRing Buffer"]
         RAM --> SPIS["SPI Slave\n(Mode 0)"]
     end
     SPIS <-->|"SPI2 (GPIO10-13) + EN/PWR (GPIO9/8)"| MCU
@@ -59,6 +59,18 @@ Verified directly from [docs/shrike-fi_schematics.pdf](docs/shrike-fi_schematics
 | **CH7** | Pin 11 | `GPIO15` | |
 | **GND** | Pins 3, 4 | `GND` | Connect to DUT ground |
 | **3.3 V** | Pins 1, 2 | `VDD_3V3` | Power rail (output) |
+
+### Side-Header Profile (`PINOUT=side`, if PMOD `J6` is Not Soldered)
+
+Build and flash with `make flash PINOUT=side PORT=/dev/ttyACM0` ([shrike_fi_side.pcf](fpga/pins/shrike_fi_side.pcf)) to map all 5 FPGA pins on side header `J5` directly to `CH0–CH4`:
+
+| Channel | Side Header `J5` Silkscreen | FPGA Pin |
+| :---: | :---: | :---: |
+| **`CH0`** | **`F_IO17`** | `GPIO17` |
+| **`CH1`** | **`F_IO18`** | `GPIO18` |
+| **`CH2`** | **`F_IO0`** | `GPIO0` |
+| **`CH3`** | **`F_IO1`** | `GPIO1` |
+| **`CH4`** | **`F_IO7`** | `GPIO7` |
 
 ### Auxiliary & Internal Pins
 

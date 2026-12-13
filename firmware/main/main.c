@@ -95,13 +95,13 @@ static void handle_aux_cmd(uint8_t cmd, void *ctx) {
             uint8_t st = 0;
             fpga_read_status(&st);
             snprintf(out, sizeof(out),
-                     "Shrike-Fi LA v2.3 | FPGA=0x%02X | CLK=20MHz | RAM=256B+RLE | GEN=%s\r\n",
+                     "Shrike-Fi LA v2.5 | FPGA=0x%02X | CLK=20MHz | RAM=256B+RLE | GEN=%s\r\n",
                      st, gp->label);
             transport_puts(out);
             break;
         }
         case '?':
-            transport_puts("Shrike-Fi LA v2.3 Thin Bridge: SUMP(ols) + S=Status G=SigGen I=QwiicI2C V=ADC1 F=Freq\r\n");
+            transport_puts("Shrike-Fi LA v2.5 Thin Bridge: SUMP(ols) + S=Status G=SigGen I=QwiicI2C V=ADC1 F=Freq\r\n");
             break;
         default:
             break;
@@ -183,7 +183,7 @@ void app_main(void) {
         ESP_LOGE(TAG, "FPGA init failed (%d)", err);
     }
 
-    ESP_LOGI(TAG, "Shrike-Fi Logic Analyzer v2.3 ready (thin SUMP bridge on USB & UART0 115200)");
+    ESP_LOGI(TAG, "Shrike-Fi Logic Analyzer v2.5 ready (thin SUMP bridge on USB & UART0 115200)");
     vTaskDelay(pdMS_TO_TICKS(50));
     esp_log_level_set("*", ESP_LOG_NONE);
 

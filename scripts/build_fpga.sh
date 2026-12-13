@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FLOW="$ROOT/tools/forgefpga-flow"
 VENV="$ROOT/tools/.venv/bin"
 OUT="$ROOT/fpga/build"
-PINS="$ROOT/fpga/pins/shrike_fi.pcf"
+PINS="${PINS:-$ROOT/fpga/pins/shrike_fi.pcf}"
 TOP="shrike_la_top"
 
 mkdir -p "$OUT"

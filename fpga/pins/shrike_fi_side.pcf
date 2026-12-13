@@ -1,0 +1,30 @@
+# Shrike-Fi (Vicharak v1_r0.3) Side-Header (J5) Pin Constraints for SLG47910V
+# Use when PMOD J6 is not soldered: maps all 5 J5 FPGA pins to CH0..CH4!
+
+# 50 MHz On-Chip Oscillator (feeds internal SLG_PLL -> 20 MHz)
+set_io clk_en OSC_CTRL_EN
+
+# SPI Slave Bridge to ESP32-S3 (SPI2: SCK=GPIO12, CS=GPIO10, MOSI=GPIO11, MISO=GPIO13)
+set_io spi_sck  GPIO3 -pullup no
+set_io spi_cs_n GPIO4 -pullup 1x
+set_io spi_mosi GPIO5 -pullup no
+set_io spi_miso GPIO6 -pullup no -drive 2x
+
+# 8-Channel Logic Analyzer Probes:
+#   CH0..CH4 on Side Header J5 (F_IO17, F_IO18, F_IO0, F_IO1, F_IO7)
+#   CH5..CH7 on PMOD J6 (F_IO8..F_IO10)
+# Weak 87k pull-ups (-pullup 1x) prevent floating-pin capacitive crosstalk on unused channels
+set_io probe[0] GPIO17 -pullup 1x
+set_io probe[1] GPIO18 -pullup 1x
+set_io probe[2] GPIO0  -pullup 1x
+set_io probe[3] GPIO1  -pullup 1x
+set_io probe[4] GPIO7  -pullup 1x
+set_io probe[5] GPIO8  -pullup 1x
+set_io probe[6] GPIO9  -pullup 1x
+set_io probe[7] GPIO10 -pullup 1x
+
+# Signal Generator Output moved to PMOD J6 (F_IO15) so F_IO0 is free as CH2
+set_io gen_out GPIO15 -drive 2x
+
+# Onboard FPGA Blue LED (D12, active high)
+set_io led GPIO16 -drive 1x

@@ -1,10 +1,9 @@
-// Shrike-Fi Logic Analyzer v2.1 Gateware for Renesas ForgeFPGA (SLG47910V)
-// Phase 0 + Phase 1 Upgrades:
-//   - 25 MHz SLG_PLL system clock with 3-stage pipelined capture for strict RCworst timing closure
-//   - 512 x 8-bit single-port time-muxed LUTRAM (32x RAM128X1S = 4x depth of v2.0!)
-//   - 8-channel raw capture OR 7-channel native SUMP hardware RLE (bug-fixed + ST_DONE flush)
+// Shrike-Fi Logic Analyzer v2.5 Gateware for Renesas ForgeFPGA (SLG47910V)
+//   - 20.000 MHz SLG_PLL system clock (onboard 50 MHz crystal X1 on GPIO2, REF_CLK_SEL=1)
+//   - 256 x 8-bit single-port time-muxed LUTRAM (16x RAM128X1S) with strict RCworst STA closure
+//   - 8-channel raw capture OR 7-channel lossless native SUMP hardware RLE
 //   - Level (mask/val) + Rising-edge + Falling-edge hardware trigger engine
-//   - Programmable square-wave OR PRBS7 signal generator on GPIO0 (gen_out)
+//   - Programmable square-wave signal generator (gen_out)
 //   - SPI Slave Mode 0 control/readout interface to ESP32-S3 (SPI2)
 
 `timescale 1ns/1ps
@@ -30,8 +29,8 @@ module shrike_la_top (
 
     assign clk_en = 1'b1;
 
-    // 20 MHz system clock from 50 MHz on-chip oscillator via SLG_PLL
-    // 50 MHz * 24 / (2 * 6 * 5) = 20.0 MHz (VCO = 600 MHz, PFD = 25 MHz)
+    // 20.000 MHz system clock from onboard 50 MHz crystal oscillator X1 (GPIO2) via SLG_PLL
+    // 50 MHz * 24 / (2 * 6 * 5) = 20.000 MHz (VCO = 600 MHz, PFD = 25 MHz)
     // Exact 100 MHz / 5 divisor for SUMP + strict worst-case RCworst timing closure
     wire clk;
     wire pll_lock;
@@ -41,7 +40,7 @@ module shrike_la_top (
         .POSTDIV1(6),
         .POSTDIV2(5),
         .BYPASS(0),
-        .REF_CLK_SEL(0)
+        .REF_CLK_SEL(1)
     ) u_pll (
         .EN(1'b1),
         .CLKOUT(clk),

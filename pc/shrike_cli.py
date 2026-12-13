@@ -132,15 +132,19 @@ class ShrikeDevice:
 
 
 def expand_rle(tokens: List[int]) -> List[int]:
-    """Expand native 7-bit SUMP RLE stream on the PC."""
+    """Expand native 7-bit SUMP RLE stream on the PC (libsigrok-compatible)."""
     out: List[int] = []
+    has_val = False
     last = 0
     for b in tokens:
         if b & 0x80:
+            if not has_val:
+                continue  # Skip leading orphan count tokens after ring-buffer wrap
             cnt = b & 0x7F
             out.extend([last] * cnt)
         else:
             last = b & 0x7F
+            has_val = True
             out.append(last)
     return out
 
@@ -204,9 +208,9 @@ def decode_uart(samples: List[int], rate_hz: float, ch: int = 0, baud: int = 115
     bits = [(s >> ch) & 1 for s in samples]
     spb = rate_hz / baud
     out = []
-    i = 1
+    i = 0
     while i < len(bits) - int(spb * 9):
-        if bits[i - 1] == 1 and bits[i] == 0:  # Start bit falling edge
+        if (i == 0 and bits[0] == 0) or (i > 0 and bits[i - 1] == 1 and bits[i] == 0):  # Start bit
             byte_val = 0
             for b in range(8):
                 idx = int(round(i + (b + 1.5) * spb))
