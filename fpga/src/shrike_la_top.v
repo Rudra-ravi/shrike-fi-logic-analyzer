@@ -240,10 +240,22 @@ module shrike_la_top (
                 test_cnt  <= test_cnt + 8'd1;
             end
 
-            // Stage 2: Update RLE state, wr_ptr & Capture FSM
+            // Stage 2: Update RLE state (100% lossless even at div_reg == 0!), wr_ptr & Capture FSM
             if (capturing) begin
                 if (rle_pend) begin
-                    rle_pend <= 1'b0;
+                    // Emitting {1'b0, rle_last} this cycle; simultaneously handle any arriving s1_valid!
+                    if (s1_valid) begin
+                        if (s1_same) begin
+                            rle_cnt  <= 7'd1;
+                            rle_pend <= 1'b0;
+                        end else begin
+                            rle_last <= s1_data[6:0];
+                            rle_cnt  <= 7'd0;
+                            rle_pend <= 1'b1;
+                        end
+                    end else begin
+                        rle_pend <= 1'b0;
+                    end
                 end else if (s1_valid && rle_mode) begin
                     if (!rle_has) begin
                         rle_has  <= 1'b1;

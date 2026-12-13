@@ -8,12 +8,12 @@ Built with **zero proprietary vendor IDEs** — pure Verilog synthesized and pac
 
 ## Features
 
-- **25 MHz Deterministic Hardware Sampling**: Driven by the SLG47910V's internal `SLG_PLL` (`FBDIV=30, REFDIV=2, POSTDIV1=6, POSTDIV2=5`), zero-jitter 2-FF synchronized 8-channel capture.
-- **Native SUMP (`ols`) v2 Protocol**: Plug-and-play with **PulseView** and **sigrok-cli** over either USB-C port (Native USB-Serial/JTAG `/dev/ttyACM*` or CH9102X UART0 `/dev/ttyUSB*`).
-- **Real-Time Hardware RLE Compression**: 7-channel lossless native SUMP Run-Length Encoding in FPGA fabric (256×8 single-port `RAM128X1S` = up to **16,000+ cycles** of SPI/I2C/UART burst capture).
-- **Level + Rising/Falling-Edge Hardware Trigger Engine**: Full-speed 25 MHz trigger matching (`mask/val`, `trig_rise`, `trig_fall`) with pre-trigger circular ring buffering.
-- **Built-In Signal Generator (`GPIO0`)**: Programmable hardware square-wave generator (`OFF` / `12.5 kHz` / `100 kHz` / `1 MHz`) for instant loopback testing or DUT stimulation.
-- **Zero-LUT ESP32-S3 Swiss-Army Lab Tools**: Coexists seamlessly with binary SUMP — send `S` (status), `F` (CH0 frequency in Hz), `G` (cycle signal generator), `I` (Qwiic `GPIO6/7` I2C bus scanner + 9-clock unstick), `V` (`GPIO1` ADC1 DC voltmeter in mV), or `?` (help) from any serial terminal.
+- **20 MHz Deterministic Hardware Sampling (Strict Worst-Case Timing Closure)**: Driven by the SLG47910V's internal `SLG_PLL` (`FBDIV=24, REFDIV=2, POSTDIV1=6, POSTDIV2=5`), exact 100 MHz / 5 SUMP clock ratio, zero-jitter 2-FF synchronized 8-channel capture (`22.95 MHz` worst-case / `42.73 MHz` typical Fmax — zero `--timing-allow-fail`).
+- **Native SUMP (`ols`) v2 Protocol**: Plug-and-play with **PulseView** and **sigrok-cli** (100 MHz SUMP divider compliant) over either USB-C port (Native USB-Serial/JTAG `/dev/ttyACM*` for full USB speed or CH9102X UART0 `/dev/ttyUSB*` at `115200`).
+- **Lossless Real-Time Hardware RLE Compression**: 7-channel native SUMP Run-Length Encoding in FPGA fabric (256×8 single-port `RAM128X1S` = up to **16,000+ cycles** of SPI/I2C/UART burst capture, lossless even on back-to-back `div=0` transitions).
+- **Level + Rising/Falling-Edge Hardware Trigger Engine**: Full-speed 20 MHz trigger matching (`mask/val`, `trig_rise`, `trig_fall`) with `pll_lock` gating and clean `prev_samp` initialization.
+- **Built-In Signal Generator (`GPIO0`)**: Programmable hardware square-wave generator (`OFF` / `10 kHz` / `100 kHz` / `1 MHz`) for instant loopback testing or DUT stimulation.
+- **Zero-LUT ESP32-S3 Swiss-Army Lab Tools**: Coexists seamlessly with binary SUMP — send `S` (status), `F` (CH0 frequency in Hz), `G` (cycle signal generator), `I` (Qwiic `GPIO6/7` I2C bus scanner + 9-clock unstick), `V` (`GPIO1` eFuse-calibrated `adc_cali` DC voltmeter in mV), or `?` (help).
 - **Auto-Configured FPGA on Boot**: The 46,408-byte `bitstream_spi.bin` is embedded inside the ESP32-S3 firmware (`EMBED_FILES`) and streamed automatically over SPI2 on power-up with a hardware self-test.
 
 ---
