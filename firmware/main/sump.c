@@ -48,11 +48,11 @@ static void sump_send_metadata(sump_ctx_t *s) {
         // 0x01: Device name
         0x01, 'S','h','r','i','k','e','-','F','i',' ','L','o','g','i','c',' ','A','n','a','l','y','z','e','r', 0x00,
         // 0x02: FPGA firmware version
-        0x02, '2','.','2', 0x00,
+        0x02, '2','.','3', 0x00,
         // 0x21: Sample memory (256 bytes = 0x00000100, 32-bit BE)
         0x21, 0x00, 0x00, 0x01, 0x00,
-        // 0x23: Max sample rate (25,000,000 Hz = 0x017D7840, 32-bit BE)
-        0x23, 0x01, 0x7D, 0x78, 0x40,
+        // 0x23: Max sample rate (20,000,000 Hz = 0x01312D00, 32-bit BE)
+        0x23, 0x01, 0x31, 0x2D, 0x00,
         // 0x40: Usable probes (8)
         0x40, 0x08,
         // 0x41: Protocol version (2)
@@ -89,9 +89,15 @@ static void sump_handle_long_cmd(sump_ctx_t *s) {
 
     switch (op) {
         case SUMP_CMD_SET_DIVIDER: {
-            uint32_t div = (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16);
-            if (div > 0xFFFFU) div = 0xFFFFU;
-            s->cfg.divider = (uint16_t)div;
+            // libsigrok OLS always sends div_100m = (100 MHz / target_rate) - 1.
+            // Convert to 20 MHz FPGA divider (exact 5:1 ratio):
+            //   fpga_div = round((div_100m + 1) / 5) - 1
+            uint32_t div_100m = (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16);
+            uint32_t period_100m = div_100m + 1U;
+            uint32_t fpga_period = (period_100m + 2U) / 5U;
+            uint32_t fpga_div = (fpga_period > 0U) ? (fpga_period - 1U) : 0U;
+            if (fpga_div > 0x0FFFU) fpga_div = 0x0FFFU;
+            s->cfg.divider = (uint16_t)fpga_div;
             break;
         }
         case SUMP_CMD_SET_COUNT: {

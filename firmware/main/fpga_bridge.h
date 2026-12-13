@@ -15,7 +15,7 @@
 #define SHRIKE_PIN_MCU_LED    21
 
 #define FPGA_RAM_SIZE         256
-#define FPGA_CLOCK_HZ         25000000U
+#define FPGA_CLOCK_HZ         20000000U
 
 #define FPGA_STATUS_MAGIC     0xA0
 #define FPGA_STATUS_ARMED     0x01

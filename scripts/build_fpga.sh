@@ -41,8 +41,7 @@ for seed in 2 3 4 1; do
         -o routing=routing_raw.json \
         --json netlist.json \
         -o speed="$SPEED_CORNER" \
-        --freq 25 \
-        --timing-allow-fail \
+        --freq 20 \
         --seed "$seed" > nextpnr.log 2>&1 \
         && python3 "$TOOLS/hb_emit.py" "$CHIPDB" placement_raw.json routing_raw.json placement.json routing.json 2> tools.log \
         && python3 "$TOOLS/route_bits.py" routing.json -o route.bin --lut-inputs lut_inputs.json 2>> tools.log; then

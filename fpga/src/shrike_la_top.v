@@ -30,12 +30,13 @@ module shrike_la_top (
 
     assign clk_en = 1'b1;
 
-    // 25 MHz system clock from 50 MHz on-chip oscillator via SLG_PLL
-    // 50 MHz * 30 / (2 * 6 * 5) = 25.0 MHz (VCO = 750 MHz, PFD = 25 MHz)
+    // 20 MHz system clock from 50 MHz on-chip oscillator via SLG_PLL
+    // 50 MHz * 24 / (2 * 6 * 5) = 20.0 MHz (VCO = 600 MHz, PFD = 25 MHz)
+    // Exact 100 MHz / 5 divisor for SUMP + strict worst-case RCworst timing closure
     wire clk;
     wire pll_lock;
     SLG_PLL #(
-        .FBDIV(30),
+        .FBDIV(24),
         .REFDIV(2),
         .POSTDIV1(6),
         .POSTDIV2(5),
@@ -147,10 +148,11 @@ module shrike_la_top (
     reg [7:0]  test_cnt   = 8'd0;
     reg [7:0]  prev_samp  = 8'd0;
 
-    // Stage 1 registers
+    // Stage 1 registers (pre-compute rle_same in Stage 1 to cut Stage 2 critical path!)
     reg [7:0]  s1_data    = 8'd0;
     reg        s1_valid   = 1'b0;
     reg        s1_trig    = 1'b0;
+    reg        s1_same    = 1'b0;
 
     // Stage 2 (RLE) registers
     reg [6:0]  rle_last   = 7'd0;
@@ -165,6 +167,8 @@ module shrike_la_top (
     wire       lvl_ok     = ((sample_mux & trig_mask) == (trig_val & trig_mask));
     wire       rise_ok    = ((edge_rise  & trig_rise) == trig_rise);
     wire       fall_ok    = ((edge_fall  & trig_fall) == trig_fall);
+    wire       rle_cnt_nz = (rle_cnt != 7'd0);
+    wire       rle_cnt_max = (rle_cnt == 7'd127);
 
     // Combinational Stage-2 write decision (feeds single-port RAM128X1S directly)
     always @(*) begin
@@ -181,9 +185,9 @@ module shrike_la_top (
                 end else if (!rle_has) begin
                     ram_we    = 1'b1;
                     ram_wdata = {1'b0, s1_data[6:0]};
-                end else if (s1_data[6:0] == rle_last && rle_cnt != 7'd127) begin
+                end else if (s1_same && !rle_cnt_max) begin
                     ram_we    = 1'b0;
-                end else if (rle_cnt != 7'd0) begin
+                end else if (rle_cnt_nz) begin
                     ram_we    = 1'b1;
                     ram_wdata = {1'b1, rle_cnt};
                 end else begin
@@ -198,18 +202,20 @@ module shrike_la_top (
     always @(posedge clk) begin
         s1_data <= sample_mux;
         s1_trig <= lvl_ok & rise_ok & fall_ok;
+        s1_same <= (sample_mux[6:0] == rle_last);
     end
 
     always @(posedge clk) begin
         s1_valid <= 1'b0;
 
-        if (reset_pulse || arm_pulse) begin
-            state     <= arm_pulse ? ST_PRETRIG : ST_IDLE;
+        if (!pll_lock || reset_pulse || arm_pulse) begin
+            state     <= (pll_lock && arm_pulse) ? ST_PRETRIG : ST_IDLE;
             div_cnt   <= 12'd0;
-            sample_en <= arm_pulse;
+            sample_en <= (pll_lock && arm_pulse);
             wr_ptr    <= 8'd0;
             post_rem  <= (post_cnt == 9'd0) ? 9'd256 : post_cnt;
             test_cnt  <= 8'd0;
+            prev_samp <= probe_s2;
             rle_has   <= 1'b0;
             rle_cnt   <= 7'd0;
             rle_pend  <= 1'b0;
@@ -243,11 +249,11 @@ module shrike_la_top (
                         rle_has  <= 1'b1;
                         rle_last <= s1_data[6:0];
                         rle_cnt  <= 7'd0;
-                    end else if (s1_data[6:0] == rle_last && rle_cnt != 7'd127) begin
+                    end else if (s1_same && !rle_cnt_max) begin
                         rle_cnt <= rle_cnt + 7'd1;
-                    end else if (rle_cnt != 7'd0) begin
+                    end else if (rle_cnt_nz) begin
                         rle_cnt <= 7'd0;
-                        if (s1_data[6:0] != rle_last) begin
+                        if (!s1_same) begin
                             rle_last <= s1_data[6:0];
                             rle_pend <= 1'b1;
                         end

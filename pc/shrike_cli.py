@@ -19,7 +19,8 @@ from typing import List, Tuple
 import serial
 
 
-FPGA_BASE_CLK_HZ = 25_000_000
+SUMP_BASE_CLK_HZ = 100_000_000  # libsigrok OLS standard 100 MHz divider clock
+FPGA_BASE_CLK_HZ = 20_000_000   # 20 MHz SLG_PLL clock (strict RCworst closure)
 MAX_RAM_BYTES = 256
 
 
@@ -51,35 +52,34 @@ class ShrikeDevice:
 
     def get_metadata(self) -> dict:
         self.ser.write(b"\x04")
-        raw = bytearray()
-        while True:
-            b = self.ser.read(1)
-            if not b:
-                break
-            raw += b
-            if raw.endswith(b"\x41\x02\x00") or (len(raw) > 80 and b == b"\x00"):
-                break
         meta = {}
-        i = 0
-        while i < len(raw):
-            tag = raw[i]
-            i += 1
+        while True:
+            tb = self.ser.read(1)
+            if not tb:
+                break
+            tag = tb[0]
             if tag == 0x00:
                 break
             if tag < 0x20:
-                end = raw.find(b"\x00", i)
-                if end < 0:
-                    break
-                val = raw[i:end].decode("utf-8", errors="replace")
-                i = end + 1
+                buf = bytearray()
+                while True:
+                    c = self.ser.read(1)
+                    if not c or c == b"\x00":
+                        break
+                    buf += c
+                val = buf.decode("utf-8", errors="replace")
                 meta[{0x01: "name", 0x02: "fpga_ver", 0x03: "anc_ver"}.get(tag, f"str_{tag:#x}")] = val
             elif tag < 0x40:
-                val = struct.unpack(">I", raw[i:i + 4])[0]
-                i += 4
+                b4 = self.ser.read(4)
+                if len(b4) < 4:
+                    break
+                val = struct.unpack(">I", b4)[0]
                 meta[{0x20: "probes", 0x21: "sample_mem", 0x23: "max_rate_hz"}.get(tag, f"u32_{tag:#x}")] = val
             elif tag < 0x60:
-                val = raw[i]
-                i += 1
+                b1 = self.ser.read(1)
+                if not b1:
+                    break
+                val = b1[0]
                 meta[{0x40: "probes", 0x41: "protocol_ver"}.get(tag, f"u8_{tag:#x}")] = val
         return meta
 
@@ -101,14 +101,17 @@ class ShrikeDevice:
     ) -> Tuple[List[int], float]:
         """Configure FPGA via SUMP, trigger capture, return chronological samples + actual rate."""
         self.reset()
-        div = max(0, min(4095, round(FPGA_BASE_CLK_HZ / rate_hz) - 1))
-        actual_rate = FPGA_BASE_CLK_HZ / (div + 1)
+        # Standard libsigrok OLS 100 MHz divider (mapped 5:1 to 20 MHz FPGA clock in firmware)
+        clamped_rate = max(5_000, min(FPGA_BASE_CLK_HZ, rate_hz))
+        div_100m = max(4, round(SUMP_BASE_CLK_HZ / clamped_rate) - 1)
+        fpga_div = max(0, min(4095, ((div_100m + 1 + 2) // 5) - 1))
+        actual_rate = FPGA_BASE_CLK_HZ / (fpga_div + 1)
 
         count = max(4, min(MAX_RAM_BYTES, ((samples + 3) // 4) * 4))
         rc_word = (count // 4) - 1
         dc_word = rc_word
 
-        self._sump_long(0x80, div & 0xFF, (div >> 8) & 0xFF, 0, 0)
+        self._sump_long(0x80, div_100m & 0xFF, (div_100m >> 8) & 0xFF, (div_100m >> 16) & 0xFF, 0)
         self._sump_long(0x81, rc_word & 0xFF, (rc_word >> 8) & 0xFF, dc_word & 0xFF, (dc_word >> 8) & 0xFF)
         flags = 0x0038 | (0x0100 if rle else 0)
         self._sump_long(0x82, flags & 0xFF, (flags >> 8) & 0xFF, 0, 0)
@@ -341,7 +344,7 @@ def main():
     p_v.add_argument("--watch", action="store_true", help="Continuously poll every 0.5s")
 
     p_g = sub.add_parser("gen", help="Cycle or set GPIO0 hardware signal generator")
-    p_g.add_argument("mode", nargs="?", choices=["cycle", "off", "12.5k", "100k", "1m"], default="cycle")
+    p_g.add_argument("mode", nargs="?", choices=["cycle", "off", "10k", "100k", "1m"], default="cycle")
 
     p_c = sub.add_parser("capture", help="Capture waveforms, compute PC metrics, decode & export")
     p_c.add_argument("-r", "--rate", default="1M", help="Sample rate (e.g. 25M, 1M, 100K)")
@@ -368,10 +371,10 @@ def main():
             print("ADC1:      ", dev.ascii_cmd("V"))
 
         elif args.cmd == "selftest":
-            samples, rate = dev.capture(rate_hz=25_000_000, samples=256, selftest=True)
+            samples, rate = dev.capture(rate_hz=FPGA_BASE_CLK_HZ, samples=256, selftest=True)
             diffs = [(samples[i + 1] - samples[i]) & 0xFF for i in range(len(samples) - 1)]
             ok = sum(1 for d in diffs if d == 1)
-            print(f"25 MHz Self-Test: {len(samples)} bytes @ {rate/1e6:.2f} MHz | {ok}/{len(diffs)} consecutive steps == 1")
+            print(f"20 MHz Self-Test: {len(samples)} bytes @ {rate/1e6:.2f} MHz | {ok}/{len(diffs)} consecutive steps == 1")
             if ok != len(diffs):
                 sys.exit(1)
             print("PASS")
@@ -390,7 +393,7 @@ def main():
                 pass
 
         elif args.cmd == "gen":
-            target = {"off": "OFF", "12.5k": "12.5 kHz", "100k": "100 kHz", "1m": "1 MHz"}.get(args.mode)
+            target = {"off": "OFF", "10k": "10 kHz", "100k": "100 kHz", "1m": "1 MHz"}.get(args.mode)
             if not target:
                 print(dev.ascii_cmd("G"))
             else:

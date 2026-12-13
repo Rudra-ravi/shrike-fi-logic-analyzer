@@ -94,7 +94,7 @@ esp_err_t fpga_init_and_load(void) {
     ESP_ERROR_CHECK(spi_bus_add_device(SPI2_HOST, &cfg_dev, &s_spi_cfg));
 
     spi_device_interface_config_t run_dev = {
-        .clock_speed_hz = 2000000,
+        .clock_speed_hz = 3333333,
         .mode = 0,
         .spics_io_num = -1,
         .queue_size = 1,
@@ -213,11 +213,10 @@ esp_err_t fpga_read_wrptr(uint16_t *wrptr_out, bool *wrapped_out) {
 }
 
 esp_err_t fpga_read_freq_hz(uint32_t *freq_hz_out, bool gen_en, bool gen_prbs) {
-    // Estimate CH0 frequency from a 512-sample capture at 1 MHz (div=24 -> 511 us window)
-    // Preserves gen_en and gen_prbs so GPIO0 output stays active!
+    // Estimate CH0 frequency from a 256-sample capture at 1 MHz (div=19 @ 20 MHz -> 255 us window)
     if (!freq_hz_out) return ESP_ERR_INVALID_ARG;
     uint8_t buf[FPGA_RAM_SIZE];
-    fpga_configure(24, 0x00, 0x00, 0x00, 0x00, FPGA_RAM_SIZE, false, false, gen_en, gen_prbs);
+    fpga_configure(19, 0x00, 0x00, 0x00, 0x00, FPGA_RAM_SIZE, false, false, gen_en, gen_prbs);
     fpga_arm(false, false, gen_en, gen_prbs);
     vTaskDelay(pdMS_TO_TICKS(3));
     uint8_t st = 0;
@@ -238,8 +237,8 @@ esp_err_t fpga_read_freq_hz(uint32_t *freq_hz_out, bool gen_en, bool gen_prbs) {
 esp_err_t fpga_read_ram(uint16_t start_addr, uint8_t *dst, size_t len) {
     if (len == 0 || len > FPGA_RAM_SIZE) return ESP_ERR_INVALID_ARG;
 
-    static uint8_t s_tx[4 + FPGA_RAM_SIZE];
-    static uint8_t s_rx[4 + FPGA_RAM_SIZE];
+    DMA_ATTR static uint8_t s_tx[4 + FPGA_RAM_SIZE];
+    DMA_ATTR static uint8_t s_rx[4 + FPGA_RAM_SIZE];
 
     memset(s_tx, 0, 4 + len);
     s_tx[0] = 0x20;

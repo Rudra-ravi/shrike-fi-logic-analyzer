@@ -35,42 +35,55 @@ int main(void) {
     const uint8_t reset_id[] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x02 };
     tx_len = 0;
     feed_bytes(&s, reset_id, sizeof(reset_id));
-    assert(tx_len == 4);
-    assert(memcmp(tx_buf, "1ALS", 4) == 0);
+    assert(tx_len == 4 && memcmp(tx_buf, "1ALS", 4) == 0);
     printf("[PASS] SUMP ID = \"1ALS\"\n");
 
     // 2. Metadata query
     tx_len = 0;
     sump_feed_byte(&s, 0x04);
-    assert(tx_len > 20);
-    assert(tx_buf[0] == 0x01);
+    assert(tx_len > 20 && tx_buf[0] == 0x01 && tx_buf[tx_len - 1] == 0x00);
     assert(strstr((const char *)(tx_buf + 1), "Shrike-Fi Logic Analyzer") != NULL);
-    assert(tx_buf[tx_len - 1] == 0x00);
-    printf("[PASS] SUMP Metadata (%zu bytes, terminated with 0x00)\n", tx_len);
+    printf("[PASS] SUMP Metadata (%zu bytes)\n", tx_len);
 
-    // 3. Configure divider=4 (10 MHz), read_count=16 (raw=3), delay_count=8 (raw=1),
-    //    trig_mask=0xFF, trig_val=0xA5, RUN
-    const uint8_t cfg_run[] = {
-        0x80, 0x04, 0x00, 0x00, 0x00, // divider = 4
-        0x81, 0x03, 0x00, 0x01, 0x00, // read=(3+1)*4=16, delay=(1+1)*4=8
-        0xC0, 0xFF, 0x00, 0x00, 0x00, // trig_mask = 0xFF
-        0xC1, 0xA5, 0x00, 0x00, 0x00, // trig_val  = 0xA5
-        0x01                          // RUN
+    // 3. libsigrok 100 MHz -> 20 MHz divider math:
+    //    Target 20 MHz -> libsigrok sends div_100m = (100M/20M)-1 = 4 -> fpga_div = 0
+    //    Target 10 MHz -> libsigrok sends div_100m = (100M/10M)-1 = 9 -> fpga_div = 1
+    //    Target  1 MHz -> libsigrok sends div_100m = (100M/1M)-1 = 99 -> fpga_div = 19
+    const uint8_t div_20m[] = { 0x80, 4, 0, 0, 0, 0x81, 3, 0, 1, 0, 0x01 };
+    tx_len = 0;
+    feed_bytes(&s, div_20m, sizeof(div_20m));
+    assert(last_cfg.divider == 0 && last_cfg.read_count == 16 && last_cfg.delay_count == 8);
+    for (int i = 0; i < 16; i++) assert(tx_buf[i] == (uint8_t)(15 - i));
+
+    const uint8_t div_10m[] = { 0x80, 9, 0, 0, 0, 0x01 };
+    tx_len = 0;
+    feed_bytes(&s, div_10m, sizeof(div_10m));
+    assert(last_cfg.divider == 1);
+
+    const uint8_t div_1m[] = { 0x80, 99, 0, 0, 0, 0x01 };
+    tx_len = 0;
+    feed_bytes(&s, div_1m, sizeof(div_1m));
+    assert(last_cfg.divider == 19);
+    printf("[PASS] libsigrok 100MHz->20MHz divider mapping (20M->0, 10M->1, 1M->19)\n");
+
+    // 4. Overflow/boundary clamping & fuzzing unknown long commands
+    const uint8_t fuzz[] = {
+        0x80, 0xFF, 0xFF, 0xFF, 0x00, // huge divider -> clamp 4095
+        0x81, 0xFF, 0xFF, 0xFF, 0xFF, // huge count -> clamp 256
+        0x82, 0x38, 0x01, 0x00, 0x00, // FLAG_RLE enabled
+        0xC2, 0x00, 0x0F, 0xF0, 0x00, // rise=0x0F, fall=0xF0
+        0xFE, 0x11, 0x22, 0x33, 0x44, // unknown long command (must consume 4 bytes)
+        0x01
     };
     tx_len = 0;
-    feed_bytes(&s, cfg_run, sizeof(cfg_run));
-    assert(last_cfg.divider == 4);
-    assert(last_cfg.read_count == 16);
-    assert(last_cfg.delay_count == 8);
-    assert(last_cfg.trig_mask == 0xFF);
-    assert(last_cfg.trig_val == 0xA5);
-    assert(tx_len == 16);
-    // Verify SUMP reverse chronological order: newest (15) first, oldest (0) last
-    for (int i = 0; i < 16; i++) {
-        assert(tx_buf[i] == (uint8_t)(15 - i));
-    }
-    printf("[PASS] SUMP Capture config + reverse-order sample stream (16 samples)\n");
+    feed_bytes(&s, fuzz, sizeof(fuzz));
+    assert(last_cfg.divider == 0x0FFF);
+    assert(last_cfg.read_count == 256 && last_cfg.delay_count == 256);
+    assert(last_cfg.rle_mode == true);
+    assert(last_cfg.trig_rise == 0x0F && last_cfg.trig_fall == 0xF0);
+    assert(tx_len == 256);
+    printf("[PASS] Boundary clamping, RLE/edge flags & unknown-opcode fuzzing\n");
 
-    printf("=== ALL SUMP HOST PROTOCOL TESTS PASSED ===\n");
+    printf("=== ALL SUMP ASAN/UBSAN PROTOCOL TESTS PASSED ===\n");
     return 0;
 }

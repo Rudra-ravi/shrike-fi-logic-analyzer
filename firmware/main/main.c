@@ -7,6 +7,7 @@
 #include "driver/uart.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -24,7 +25,7 @@ typedef enum {
 static active_port_t s_active_port = PORT_USB;
 static uint8_t s_raw_ram[FPGA_RAM_SIZE];
 
-// Signal generator presets on GPIO0 (25 MHz / (2*(div+1)) or PRBS7)
+// Signal generator presets on GPIO0 (20 MHz / (2*(div+1)))
 typedef struct {
     const char *label;
     bool        en;
@@ -34,9 +35,9 @@ typedef struct {
 
 static const gen_preset_t s_gen_presets[] = {
     { "OFF",      false, false, 0   },
-    { "12.5 kHz", true,  false, 999 },
-    { "100 kHz",  true,  false, 124 },
-    { "1 MHz",    true,  false, 12  },
+    { "10 kHz",   true,  false, 999 },
+    { "100 kHz",  true,  false, 99  },
+    { "1 MHz",    true,  false, 9   },
 };
 static size_t s_gen_idx = 0;
 
@@ -94,13 +95,13 @@ static void handle_aux_cmd(uint8_t cmd, void *ctx) {
             uint8_t st = 0;
             fpga_read_status(&st);
             snprintf(out, sizeof(out),
-                     "Shrike-Fi LA v2.2 | FPGA=0x%02X | CLK=25MHz | RAM=256B+RLE | GEN=%s\r\n",
+                     "Shrike-Fi LA v2.3 | FPGA=0x%02X | CLK=20MHz | RAM=256B+RLE | GEN=%s\r\n",
                      st, gp->label);
             transport_puts(out);
             break;
         }
         case '?':
-            transport_puts("Shrike-Fi LA v2.2 Thin Bridge: SUMP(ols) + S=Status G=SigGen I=QwiicI2C V=ADC1 F=Freq\r\n");
+            transport_puts("Shrike-Fi LA v2.3 Thin Bridge: SUMP(ols) + S=Status G=SigGen I=QwiicI2C V=ADC1 F=Freq\r\n");
             break;
         default:
             break;
@@ -127,6 +128,9 @@ static bool hardware_capture(const sump_config_t *cfg, uint8_t *chronological_ou
         return false;
     }
 
+    // Fast spin-poll for the first 2 ms (20 MHz 256B capture finishes in 12.8 us!),
+    // then yield 1 ms ticks while waiting for slow external triggers.
+    uint32_t spin = 0;
     while (true) {
         uint8_t st = 0;
         if (fpga_read_status(&st) == ESP_OK && (st & FPGA_STATUS_DONE)) {
@@ -142,7 +146,12 @@ static bool hardware_capture(const sump_config_t *cfg, uint8_t *chronological_ou
             gpio_set_level(SHRIKE_PIN_MCU_LED, 0);
             return false;
         }
-        vTaskDelay(pdMS_TO_TICKS(1));
+        if (spin < 100) {
+            esp_rom_delay_us(20);
+            spin++;
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(1));
+        }
     }
 
     uint16_t wr_ptr = 0;
@@ -174,7 +183,7 @@ void app_main(void) {
         ESP_LOGE(TAG, "FPGA init failed (%d)", err);
     }
 
-    ESP_LOGI(TAG, "Shrike-Fi Logic Analyzer v2.2 ready (thin SUMP bridge on USB & UART0 115200)");
+    ESP_LOGI(TAG, "Shrike-Fi Logic Analyzer v2.3 ready (thin SUMP bridge on USB & UART0 115200)");
     vTaskDelay(pdMS_TO_TICKS(50));
     esp_log_level_set("*", ESP_LOG_NONE);
 
@@ -200,7 +209,7 @@ void app_main(void) {
 
     uint8_t rx[64];
     while (true) {
-        int n_usb = usb_serial_jtag_read_bytes(rx, sizeof(rx), pdMS_TO_TICKS(5));
+        int n_usb = usb_serial_jtag_read_bytes(rx, sizeof(rx), 0);
         if (n_usb > 0) {
             s_active_port = PORT_USB;
             for (int i = 0; i < n_usb; i++) {
@@ -208,7 +217,7 @@ void app_main(void) {
             }
         }
 
-        int n_uart = uart_read_bytes(UART_NUM_0, rx, sizeof(rx), 0);
+        int n_uart = uart_read_bytes(UART_NUM_0, rx, sizeof(rx), pdMS_TO_TICKS(1));
         if (n_uart > 0) {
             s_active_port = PORT_UART0;
             for (int i = 0; i < n_uart; i++) {

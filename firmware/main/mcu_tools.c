@@ -4,9 +4,12 @@
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_adc/adc_oneshot.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
 #include "esp_rom_sys.h"
 
 static adc_oneshot_unit_handle_t s_adc_handle = NULL;
+static adc_cali_handle_t s_adc_cali = NULL;
 
 static void i2c_bus_unstick_9clk(void) {
     gpio_config_t io = {
@@ -84,6 +87,15 @@ int mcu_adc_read_mv(void) {
             .atten = ADC_ATTEN_DB_12,
         };
         adc_oneshot_config_channel(s_adc_handle, ADC_CHANNEL_0, &chan_cfg);
+        adc_cali_curve_fitting_config_t cali_cfg = {
+            .unit_id = ADC_UNIT_1,
+            .chan = ADC_CHANNEL_0,
+            .atten = ADC_ATTEN_DB_12,
+            .bitwidth = ADC_BITWIDTH_DEFAULT,
+        };
+        if (adc_cali_create_scheme_curve_fitting(&cali_cfg, &s_adc_cali) != ESP_OK) {
+            s_adc_cali = NULL;
+        }
     }
 
     int sum = 0;
@@ -94,6 +106,9 @@ int mcu_adc_read_mv(void) {
         }
     }
     int avg = sum / 8;
-    // Approximate 12-bit DB_12 full-scale (~3100 mV)
+    int mv = 0;
+    if (s_adc_cali && adc_cali_raw_to_voltage(s_adc_cali, avg, &mv) == ESP_OK) {
+        return mv;
+    }
     return (avg * 3100) / 4095;
 }

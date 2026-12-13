@@ -5,7 +5,8 @@
 #include <stdint.h>
 
 #define SUMP_MAX_SAMPLES     256
-#define SUMP_MAX_SAMPLE_RATE 25000000U  // 25 MHz SLG_PLL clock
+#define SUMP_BASE_CLOCK_HZ   100000000U // libsigrok OLS always computes 0x80 divider from 100 MHz
+#define SUMP_MAX_SAMPLE_RATE 20000000U  // 20 MHz SLG_PLL clock (strict RCworst timing closure)
 
 typedef struct {
     uint16_t divider;       // FPGA clock divider: fs = 25 MHz / (divider + 1)

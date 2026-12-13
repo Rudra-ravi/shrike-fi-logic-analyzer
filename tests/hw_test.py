@@ -23,7 +23,7 @@ def main():
         chunk = ser.read(ser.in_waiting or 1)
         if chunk:
             boot_buf += chunk
-            if b"v2.2 ready" in boot_buf:
+            if b"v2.3 ready" in boot_buf:
                 time.sleep(0.15)
                 boot_buf += ser.read(ser.in_waiting)
                 break
@@ -54,10 +54,10 @@ def main():
             break
     print(f"[2] SUMP Metadata ({len(meta)} bytes): {meta!r}")
     assert b"Shrike-Fi Logic Analyzer" in meta
-    assert b"2.2" in meta
+    assert b"2.3" in meta
 
-    # 3. Full 256-byte FPGA Self-Test Capture @ 25 MHz (RAM128X1S!)
-    ser.write(b"\x80\x00\x00\x00\x00")
+    # 3. Full 256-byte FPGA Self-Test Capture @ 20 MHz (libsigrok 100MHz div=4 -> 20MHz)
+    ser.write(b"\x80\x04\x00\x00\x00")
     ser.write(b"\x81\x3f\x00\x3f\x00")  # (63+1)*4 = 256 bytes
     ser.write(b"\x82\x38\x00\x00\x00")
     ser.write(b"\xc0\x00\x00\x00\x00")
@@ -76,13 +76,13 @@ def main():
     ser.write(b"S")
     line_s = ser.readline().decode(errors="replace").strip()
     print(f"[4] CLI 'S': {line_s}")
-    assert "Shrike-Fi LA v2.2" in line_s and "RAM=256B+RLE" in line_s
+    assert "Shrike-Fi LA v2.3" in line_s and "RAM=256B+RLE" in line_s
 
-    # Cycle generator to 10 kHz, verify F preserves it, cycle to PRBS7, then OFF
+    # Cycle generator to 10 kHz, verify F preserves it, cycle to OFF
     ser.write(b"G")
     line_g1 = ser.readline().decode(errors="replace").strip()
     print(f"[5] CLI 'G': {line_g1}")
-    assert "GEN=12.5 kHz" in line_g1
+    assert "GEN=10 kHz" in line_g1
 
     ser.write(b"F")
     line_f = ser.readline().decode(errors="replace").strip()
