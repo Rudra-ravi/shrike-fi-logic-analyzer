@@ -175,9 +175,12 @@ def analyze_channels(samples: List[int], rate_hz: float) -> List[dict]:
         falls = [i for i in range(1, n) if bits[i] == 0 and bits[i - 1] == 1]
         freq = 0.0
         if len(rises) >= 2:
-            avg_period = (rises[-1] - rises[0]) / (len(rises) - 1)
+            span = rises[-1] - rises[0]
+            avg_period = span / (len(rises) - 1)
             if avg_period > 0:
                 freq = rate_hz / avg_period
+            if span > 0:
+                duty = 100.0 * sum(bits[rises[0]:rises[-1]]) / span
         elif len(rises) == 1 and len(falls) == 1:
             half = abs(falls[0] - rises[0])
             if half > 0:
@@ -220,15 +223,19 @@ def decode_uart(samples: List[int], rate_hz: float, ch: int = 0, baud: int = 115
     spb = rate_hz / baud
     out = []
     i = 0
-    while i < len(bits) - int(spb * 9):
+    while i < len(bits) - int(spb * 9.5):
         if (i == 0 and bits[0] == 0) or (i > 0 and bits[i - 1] == 1 and bits[i] == 0):  # Start bit
-            byte_val = 0
-            for b in range(8):
-                idx = int(round(i + (b + 1.5) * spb))
-                if idx < len(bits) and bits[idx]:
-                    byte_val |= (1 << b)
-            out.append(byte_val)
-            i = int(round(i + 9.5 * spb))
+            stop_idx = int(round(i + 9.5 * spb))
+            if stop_idx < len(bits) and bits[stop_idx] == 1:  # Valid stop bit (reject BREAK / low glitches)
+                byte_val = 0
+                for b in range(8):
+                    idx = int(round(i + (b + 1.5) * spb))
+                    if idx < len(bits) and bits[idx]:
+                        byte_val |= (1 << b)
+                out.append(byte_val)
+                i = stop_idx
+            else:
+                i += 1
         else:
             i += 1
     return out
